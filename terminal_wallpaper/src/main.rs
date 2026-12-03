@@ -29,6 +29,7 @@ mod menu;
 mod mode_base;
 mod mode_registry;
 mod modes;
+mod canvas;
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};

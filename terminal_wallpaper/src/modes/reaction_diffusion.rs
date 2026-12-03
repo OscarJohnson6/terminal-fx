@@ -62,6 +62,7 @@ use crate::ansi::RESET;
 use crate::color::{ColorProvider, ColorMode};
 use crate::mode_base::Mode;
 use rand::RngExt;
+use crate::canvas::PixelFrame;
 
 type Rgb = (u8, u8, u8);
 
@@ -355,3 +356,36 @@ impl Mode for ReactionDiffusionMode {
         out
     }
 }
+
+impl ReactionDiffusionMode {
+    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
+        <Self as crate::mode_base::Mode>::update(self, dt, width as u16, (height / 2).max(1) as u16, t_abs);
+    }
+ 
+    pub fn canvas_render(&self, frame: &mut PixelFrame, t_abs: f64) {
+        // Reaction diffusion stores a flat grid_b: Vec<f32> at SIM_W × SIM_H.
+        // We scale it up to fill the canvas frame.
+        //
+        // This mode DOES NOT need build_pixel_grid — it writes directly to
+        // the frame because its internal data is already a flat float grid,
+        // not a Vec<Vec<Rgb>>.
+ 
+        let fw = frame.width  as usize;
+        let fh = frame.height as usize;
+ 
+        for fy in 0..fh {
+            for fx in 0..fw {
+                // Map canvas pixel → simulation cell
+                let gx = (fx * SIM_W / fw).min(SIM_W - 1);
+                let gy = (fy * SIM_H / fh).min(SIM_H - 1);
+ 
+                let b_val = self.grid_b[gy * SIM_W + gx];
+ 
+                // Reuse the same b_to_rgb() you already have in render()
+                let (r, g, b) = self.b_to_rgb(b_val, t_abs, gx, gy);
+                frame.put(fx as u32, fy as u32, r, g, b);
+            }
+        }
+    }
+}
+ 

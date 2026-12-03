@@ -34,6 +34,7 @@ use crate::ansi::RESET;
 use crate::color::{ColorProvider, ColorMode};
 use crate::mode_base::Mode;
 use rand::RngExt;
+use crate::canvas::PixelFrame;
 
 type Rgb = (u8, u8, u8);
 
@@ -343,5 +344,59 @@ impl Mode for BoidFlockMode {
 
         out.push_str(RESET);
         out
+    }
+}
+
+impl BoidFlockMode {
+    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
+        <Self as crate::mode_base::Mode>::update(self, dt, width as u16, (height / 2).max(1) as u16, t_abs);
+    }
+ 
+    pub fn canvas_render(&self, frame: &mut PixelFrame, t_abs: f64) {
+        // BoidFlockMode already has trail_bright: Vec<f32> and trail_rgb: Vec<Rgb>
+        // at trail_w × trail_h resolution (which equals the pw × ph passed to update).
+        //
+        // For canvas mode, update() was called with canvas pixel dimensions,
+        // so trail_w == frame.width and trail_h == frame.height.
+        // We can write trail data directly to the frame — no scaling needed.
+ 
+        let fw = frame.width  as usize;
+        let fh = frame.height as usize;
+ 
+        // Background colour (same slow pulse as terminal render)
+        let bg_r = (5.0 + (t_abs * 0.06).sin() * 4.0) as u8;
+        let bg_g = (6.0 + (t_abs * 0.06).sin() * 3.0) as u8;
+        let bg_b = (18.0 + (t_abs * 0.06).sin() * 8.0) as u8;
+        frame.clear(bg_r, bg_g, bg_b);
+ 
+        // Paint trail grid
+        // trail_bright and trail_rgb are indexed as [y * trail_w + x]
+        for gy in 0..self.trail_h.min(fh) {
+            for gx in 0..self.trail_w.min(fw) {
+                let i = gy * self.trail_w + gx;
+                let bright = self.trail_bright[i];
+                if bright < 0.02 { continue; }
+ 
+                let b = bright.clamp(0.0, 1.0) as f64;
+                let (tr, tg, tb) = self.trail_rgb[i];
+ 
+                // Blend trail colour over background
+                let r = (tr as f64 * b + bg_r as f64 * (1.0 - b)) as u8;
+                let g = (tg as f64 * b + bg_g as f64 * (1.0 - b)) as u8;
+                let bv = (tb as f64 * b + bg_b as f64 * (1.0 - b)) as u8;
+ 
+                frame.put(gx as u32, gy as u32, r, g, bv);
+            }
+        }
+ 
+        // Paint boids on top of trails
+        for boid in &self.boids {
+            let bx = boid.x as u32;
+            let by = boid.y as u32;
+            if bx < frame.width && by < frame.height {
+                let col = self.boid_color(boid.vx, boid.vy, t_abs, boid.x);
+                frame.put(bx, by, col.0, col.1, col.2);
+            }
+        }
     }
 }

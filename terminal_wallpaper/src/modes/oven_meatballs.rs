@@ -23,6 +23,7 @@ use crate::color::ColorProvider;
 use crate::mode_base::Mode;
 use rand::RngExt;
 use std::f64::consts::TAU;
+use crate::canvas::{PixelFrame, grid_into_frame};
 
 type Rgb = (u8, u8, u8);
 type Pix = Vec<Vec<Rgb>>;
@@ -902,4 +903,42 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
     }
 
     out
+}
+
+impl OvenMeatballsMode {
+    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
+        <Self as crate::mode_base::Mode>::update(
+            self, dt, width as u16, (height / 2).max(1) as u16, t_abs,
+        );
+    }
+ 
+    pub fn canvas_render(&self, frame: &mut PixelFrame, _t_abs: f64) {
+        let w  = frame.width  as usize;
+        let ph = frame.height as usize;
+ 
+        let mut pix: Pix = vec![vec![(0u8, 0u8, 0u8); w]; ph];
+ 
+        paint_oven_background(&mut pix, w, ph, self.time);
+        paint_heating_elements(&mut pix, w, ph, self.time, self.stage);
+        paint_oven_rack(&mut pix, w, ph);
+ 
+        let tray = tray_rect(w as f64, ph as f64, self.tray_x);
+        paint_tray(&mut pix, w, ph, tray, self.time);
+ 
+        paint_food(
+            &mut pix, w, ph, tray,
+            self.food, &self.food_pieces,
+            self.stage, self.stage_time, self.time,
+            self.batch_crisp, self.batch_burned,
+        );
+ 
+        for p in &self.particles {
+            paint_particle(&mut pix, w, ph, p);
+        }
+ 
+        paint_oven_door(&mut pix, w, ph, self.door_open, self.time);
+        paint_label(&mut pix, w, ph, self.food.name(), self.stage, self.stage_time);
+ 
+        grid_into_frame(&pix, frame);
+    }
 }

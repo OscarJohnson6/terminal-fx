@@ -28,6 +28,7 @@ use crate::color::ColorProvider;
 use crate::mode_base::Mode;
 use rand::RngExt;
 use std::f64::consts::TAU;
+use crate::canvas::{PixelFrame, grid_into_frame};
 
 type Rgb = (u8, u8, u8);
 type Pix = Vec<Vec<Rgb>>;
@@ -793,4 +794,45 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
     }
 
     out
+}
+
+impl BounceMode {
+    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
+        // Pass height/2 — Mode::update multiplies by 2 internally for ph = pixel height.
+        // With height/2, ph = canvas_height, so balls live in canvas pixel space.
+        <Self as crate::mode_base::Mode>::update(
+            self, dt, width as u16, (height / 2).max(1) as u16, t_abs,
+        );
+    }
+ 
+    pub fn canvas_render(&self, frame: &mut PixelFrame, _t_abs: f64) {
+        // BounceMode already has all paint_* helpers that write into a Pix buffer.
+        // Canvas render: build the same buffer at canvas dimensions, skip half_blocks().
+        let w  = frame.width  as usize;
+        let ph = frame.height as usize; // canvas_height = what balls bounce inside
+ 
+        let mut pix: Pix = vec![vec![(0u8, 0u8, 0u8); w]; ph];
+ 
+        paint_background(&mut pix, w, ph, self.time);
+        paint_floor(&mut pix, w, ph, self.time);
+ 
+        for b in &self.balls {
+            let col = self.ball_color(b);
+            paint_trail(&mut pix, w, ph, b, col);
+        }
+        for ring in &self.rings {
+            paint_ring(&mut pix, w, ph, ring);
+        }
+        for b in &self.balls {
+            let col = self.ball_color(b);
+            paint_ball(&mut pix, w, ph, b, col, self.time);
+        }
+        for s in &self.sparks {
+            paint_spark(&mut pix, w, ph, s);
+        }
+ 
+        // grid_into_frame: pix is already at canvas resolution (not 2× height),
+        // so two_rows = false and it copies directly without averaging rows.
+        grid_into_frame(&pix, frame);
+    }
 }

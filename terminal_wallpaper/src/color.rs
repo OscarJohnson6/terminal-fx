@@ -12,6 +12,17 @@ pub enum ColorMode {
     Matrix,
 }
 
+impl ColorMode {
+    pub fn from_idx(idx: u8) -> Self {
+        match idx {
+            1 => ColorMode::Ocean,
+            2 => ColorMode::Sunset,
+            3 => ColorMode::Matrix,
+            _ => ColorMode::Rainbow, // 0 or anything unknown → Rainbow
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ColorProvider {
     pub mode: ColorMode,

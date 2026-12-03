@@ -9,6 +9,7 @@ use crate::color::{ColorProvider, ColorMode};
 use crate::mode_base::Mode;
 use rand::RngExt;
 use std::f64::consts::TAU;
+use crate::canvas::{PixelFrame, grid_into_frame};
 
 struct Ball {
     x: f64, y: f64,
@@ -91,7 +92,8 @@ impl Mode for MetaballsMode {
         // Slowly rotating hue offset — makes the whole scene shift color over time
         let hue_shift = t_abs * 0.05;
 
-        let mut pix = vec![vec![(4u8, 4u8, 12u8); w]; ph];
+        let mut pix = self.build_pixel_grid(w, ph, t_abs); 
+        //let mut pix = vec![vec![(4u8, 4u8, 12u8); w]; ph];
 
         for py in 0..ph {
             for px in 0..w {
@@ -155,5 +157,89 @@ impl Mode for MetaballsMode {
             if row < h - 1 { out.push('\n'); }
         }
         out
+    }
+}
+
+impl MetaballsMode {
+    // ── Shared pixel computation ──────────────────────────────────────────
+    //
+    // Builds a row-major Rgb grid at any (pw × ph) resolution.
+    // The terminal render calls this with pw=cols, ph=rows*2.
+    // The canvas render calls this with pw=canvas_px_width, ph=canvas_px_height.
+
+    pub(crate) fn build_pixel_grid(&self, pw: usize, ph: usize, t_abs: f64)
+        -> Vec<Vec<(u8, u8, u8)>>
+    {
+        let hue_shift = t_abs * 0.05;
+        let mut pix = vec![vec![(4u8, 4u8, 12u8); pw]; ph];
+
+        for py in 0..ph {
+            for px in 0..pw {
+                let mut field      = 0.0_f64;
+                let mut dom_hue    = 0.0_f64;
+                let mut dom_weight = 0.0_f64;
+                let mut gx         = 0.0_f64;
+                let mut gy         = 0.0_f64;
+
+                for b in &self.balls {
+                    // Scale ball positions to this pixel grid
+                    // (balls are stored in the coordinate space of the last
+                    //  update() call, which for canvas mode = canvas pixels)
+                    let dx = px as f64 - b.x;
+                    let dy = (py as f64 - b.y) * (pw as f64 / ph as f64).max(0.5);
+                    let d2 = dx * dx + dy * dy;
+                    if d2 < 1e-6 { continue; }
+                    let contrib = b.r * b.r / d2;
+                    field += contrib;
+                    if contrib > dom_weight { dom_weight = contrib; dom_hue = b.hue; }
+                    gx += -2.0 * b.r * b.r * dx / (d2 * d2);
+                    gy += -2.0 * b.r * b.r * dy / (d2 * d2);
+                }
+
+                if field >= THRESHOLD {
+                    let base = hue_rgb(dom_hue + hue_shift, self.color.mode);
+                    let gn   = (gx * gx + gy * gy).sqrt().max(1e-9);
+                    let (nx, ny) = (gx / gn, gy / gn);
+                    let (lx, ly) = (-0.707, -0.707);
+                    let spec = (nx * lx + ny * ly).clamp(0.0, 1.0).powi(8);
+                    let diff = (nx * lx + ny * ly).clamp(0.0, 1.0) * 0.5 + 0.5;
+                    pix[py][px] = (
+                        ((base.0 as f64 * diff + spec * 180.0).min(255.0)) as u8,
+                        ((base.1 as f64 * diff + spec * 180.0).min(255.0)) as u8,
+                        ((base.2 as f64 * diff + spec * 180.0).min(255.0)) as u8,
+                    );
+                } else if field >= GLOW_THRESH {
+                    let t    = ((field - GLOW_THRESH) / (THRESHOLD - GLOW_THRESH)).powi(2);
+                    let base = hue_rgb(dom_hue + hue_shift, self.color.mode);
+                    let glow = ((base.0 as f64 * 0.4) as u8,
+                                (base.1 as f64 * 0.4) as u8,
+                                (base.2 as f64 * 0.4) as u8);
+                    let bg   = pix[py][px];
+                    pix[py][px] = (
+                        (bg.0 as f64 + (glow.0 as f64 - bg.0 as f64) * t) as u8,
+                        (bg.1 as f64 + (glow.1 as f64 - bg.1 as f64) * t) as u8,
+                        (bg.2 as f64 + (glow.2 as f64 - bg.2 as f64) * t) as u8,
+                    );
+                }
+            }
+        }
+        pix
+    }
+
+    // ── Canvas render ─────────────────────────────────────────────────────
+    //
+    // Called by CanvasEngine each frame instead of render() -> String.
+    // The existing terminal render() is unchanged — this is additive.
+
+    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
+        // Reuse the existing Mode::update — just pass canvas pixel dims
+        <Self as crate::mode_base::Mode>::update(self, dt, width as u16, (height / 2).max(1) as u16, t_abs);
+    }
+
+    pub fn canvas_render(&self, frame: &mut PixelFrame, t_abs: f64) {
+        // Build pixel grid at canvas resolution (no ×2 for half-blocks)
+        let pix = self.build_pixel_grid(frame.width as usize, frame.height as usize, t_abs);
+        // grid_into_frame handles the scale mapping
+        grid_into_frame(&pix, frame);
     }
 }

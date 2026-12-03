@@ -9,6 +9,7 @@
 use crate::ansi::RESET;
 use crate::color::ColorProvider;
 use crate::mode_base::Mode;
+use crate::canvas::{PixelFrame, grid_into_frame};
 
 pub struct PlasmaMode {
     speed: f64,
@@ -77,4 +78,39 @@ fn plasma_val(px: usize, py: usize, w: usize, h: usize, t: f64) -> f64 {
 
     // v is roughly -4..4 ; normalise to 0..1
     (v / 8.0 + 0.5).rem_euclid(1.0)
+}
+
+impl PlasmaMode {
+    /// canvas_update is the same one-liner for every mode.
+    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
+        <Self as crate::mode_base::Mode>::update(self, dt, width as u16, (height / 2).max(1) as u16, t_abs);
+    }
+ 
+    pub fn canvas_render(&self, frame: &mut PixelFrame, t_abs: f64) {
+        // Plasma is pure per-pixel math — no internal state needed beyond t_abs.
+        // We compute the pixel grid fresh at canvas resolution.
+        let pw = frame.width  as usize;
+        let ph = frame.height as usize;
+        let pix = self.build_pixel_grid(pw, ph, t_abs);
+        grid_into_frame(&pix, frame);
+    }
+ 
+    // Extract the pixel math from your existing render() into this method.
+    pub(crate) fn build_pixel_grid(
+        &self,
+        pw: usize,
+        ph: usize,
+        t_abs: f64,
+    ) -> Vec<Vec<(u8, u8, u8)>> {
+        let t = t_abs * self.speed;
+        let mut pix = vec![vec![(0u8, 0u8, 0u8); pw]; ph];
+        for py in 0..ph {
+            for px in 0..pw {
+                let v = plasma_val(px, py, pw, ph, t);
+                pix[py][px] = hue_to_rgb(v);
+            }
+        }
+        pix
+    }
+ 
 }
