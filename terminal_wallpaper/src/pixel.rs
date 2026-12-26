@@ -1,7 +1,7 @@
 // ===== src/pixel.rs =====
 //
 // Shared helpers for the half-block pixel modes (Volcano Islands,
-// Beach Shore, Sky Harbor, Tree, Train Journey).
+// Beach Shore, Sky Harbor, Tree, Train Journey, Landscape and others).
 //
 // A frame is a `Canvas` of RGB pixels, two pixel rows per terminal row.
 // Parts of a scene that never move (sky gradient, sun, island cones,
@@ -629,6 +629,16 @@ pub fn vnoise1(x: f64, seed: u32) -> f64 {
     let a = hash(i as i32, 0, seed);
     let b = hash(i as i32 + 1, 0, seed);
     a + (b - a) * f
+}
+
+/// Smooth 2-D value noise in 0..1.
+pub fn vnoise2(x: f64, y: f64, seed: u32) -> f64 {
+    let (ix, iy) = (x.floor(), y.floor());
+    let (fx, fy) = (smoothstep(0.0, 1.0, x - ix), smoothstep(0.0, 1.0, y - iy));
+    let h = |a: f64, b: f64| hash((ix + a) as i32, (iy + b) as i32, seed);
+    let top = h(0.0, 0.0) + (h(1.0, 0.0) - h(0.0, 0.0)) * fx;
+    let low = h(0.0, 1.0) + (h(1.0, 1.0) - h(0.0, 1.0)) * fx;
+    top + (low - top) * fy
 }
 
 pub fn smoothstep(a: f64, b: f64, x: f64) -> f64 {

@@ -125,7 +125,8 @@ macro_rules! register_all {
                 "cystal_vine"                   => "crystal_vine",
                 "volcano_island"
                 | "volcano_islands"             => "volcano",
-                "subway"                        => "neon_subway",
+                "subway" | "neon_subway" | "racer" => "retro_racer",
+                "ants" | "langtons_ants"      => "ant_colony",
                 "tidal" | "tidal_beach"         => "beach_shore",
                 "factions" | "faction_war"      => "faction_wars",
                 "train"                         => "train_journey",
@@ -163,7 +164,7 @@ mod descriptors {
         landscape::LandscapeMode,
         matrix::MatrixMode,
         metaballs::MetaballsMode,
-        neon_subway::NeonSubwayMode,
+        retro_racer::RetroRacerMode,
         rain::RainMode,
         rebirth_city::RebirthCityMode,
         shooting_stars::ShootingStarMode,
@@ -174,7 +175,7 @@ mod descriptors {
         void_garden::VoidGardenMode,
         volcano_islands::VolcanoIslandsMode,
         warp::WarpMode,
-        langtons_ants::AntColonyMode,
+        ant_colony::AntColonyMode,
         boid_flock::BoidFlockMode,
         reaction_diffusion::ReactionDiffusionMode,
         oven_meatballs::OvenMeatballsMode,
@@ -233,7 +234,7 @@ mod descriptors {
     impl ModeDescriptor for LandscapeMode {
         const ID:   &'static str = "landscape";
         const NAME: &'static str = "Landscape";
-        const DESC: &'static str = "Atmospheric day/night scene";
+        const DESC: &'static str = "A river valley, its mountain and its animals";
         const FPS:  u32          = 60;
     }
     impl ModeDescriptor for MatrixMode {
@@ -249,10 +250,10 @@ mod descriptors {
         const DESC: &'static str = "Lava-lamp organic blobs";
         const FPS:  u32          = 50;
     }
-    impl ModeDescriptor for NeonSubwayMode {
-        const ID:   &'static str = "neon_subway";
-        const NAME: &'static str = "Neon Subway";
-        const DESC: &'static str = "Cyber tunnel with trains";
+    impl ModeDescriptor for RetroRacerMode {
+        const ID:   &'static str = "retro_racer";
+        const NAME: &'static str = "Retro Racer";
+        const DESC: &'static str = "Endless race: hovercraft or classic cars";
         const FPS:  u32          = 60;
     }
     impl ModeDescriptor for RainMode {
@@ -284,7 +285,7 @@ mod descriptors {
     impl ModeDescriptor for SpaceShipMode {
         const ID:   &'static str = "ship";
         const NAME: &'static str = "Ship";
-        const DESC: &'static str = "Predictive BFS navigation";
+        const DESC: &'static str = "A fighter hunts saucers through the asteroids";
         const FPS:  u32          = 60;
     }
     impl ModeDescriptor for TrainJourneyMode {
@@ -318,9 +319,9 @@ mod descriptors {
         const FPS:  u32          = 60;
     }
     impl ModeDescriptor for AntColonyMode {
-        const ID:   &'static str = "langtons_ants";
-        const NAME: &'static str = "Langton's Ants";
-        const DESC: &'static str = "Emergent Turing machine";
+        const ID:   &'static str = "ant_colony";
+        const NAME: &'static str = "Ant Colony";
+        const DESC: &'static str = "A queen, her workers and the nest they dig";
         const FPS:  u32          = 50;
     }
     impl ModeDescriptor for BoidFlockMode {
@@ -389,7 +390,7 @@ register_all!(
     landscape::LandscapeMode,
     matrix::MatrixMode,
     metaballs::MetaballsMode,
-    neon_subway::NeonSubwayMode,
+    retro_racer::RetroRacerMode,
     rain::RainMode,
     rebirth_city::RebirthCityMode,
     shooting_stars::ShootingStarMode,
@@ -400,7 +401,7 @@ register_all!(
     void_garden::VoidGardenMode,
     volcano_islands::VolcanoIslandsMode,
     warp::WarpMode,
-    langtons_ants::AntColonyMode,
+    ant_colony::AntColonyMode,
     boid_flock::BoidFlockMode,
     reaction_diffusion::ReactionDiffusionMode,
     oven_meatballs::OvenMeatballsMode,

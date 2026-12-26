@@ -60,6 +60,7 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Verdict: fix (redesign)
 - Settings: season, time of day, foliage
 - Ideas: the grass looks like a river. Mountain or river view, with animals on paths: birds leaving a nest, squirrels climbing trees, a deer walking by and eating.
+- Done: rebuilt as one river valley opening onto a snowy peak that catches the moonlight. The time of day decides which animals are out. Settings for time of day, day length, season, animals, foliage and wind.
 
 ### Matrix — Encrypted data stream
 - Verdict: keep, looks good
@@ -73,9 +74,11 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Ideas:
 - Size:
 
-### Neon Subway — Cyber tunnel with trains
+### Retro Racer — Endless race (was Neon Subway)
 - Verdict: fix (redesign)
 - Ideas: liked for its retro racer feel, so rename it and make it a race track or roller coaster: turns and hills in the path ahead, obstacles at the sides.
+- Ideas: two styles, one futuristic (F-Zero X feel) and one normal (Pole Position feel).
+- Done: rebuilt as one mode with a Style setting: hovercraft on a floating neon track, or open-wheel cars on tarmac with pit stops.
 - Ideas: a separate subway mode seen from a platform (trains rush in, doors open, people get on, neon on a wet floor) could come later.
 
 ### Plasma — Demo-scene sine plasma
@@ -100,12 +103,9 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Ideas: make it feel alive: chimneys with smoke on the floating homes; different kinds of airships (not all the same one) that come and visit.
 - Done: redesigned with cottages and chimney smoke, docks, five kinds of airships, a lighthouse and rope bridge, storms, and a day/night cycle.
 
-### Ship — Predictive BFS navigation
-- Verdict:
-- Color:
-- Settings:
-- Ideas:
-- Size:
+### Ship — A fighter hunts saucers through the asteroids
+- Verdict: fix (graphics only; the avoiding and routing are liked)
+- Done: redrawn in pixels with round gliding asteroids, a turning fighter, saucers, lasers, a planet and nebula. Settings for asteroids, aliens and the route line.
 
 ### Tidal Beach — removed
 - Merged into the Beach Shore redesign (it was an older pixel version of the same scene).
@@ -135,9 +135,10 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Settings: same treatment as Matrix
 - Ideas: white light-speed streaks like in the movies instead of dots.
 
-### Langton's Ants — Emergent Turing machine
+### Ant Colony — A queen, her workers and the nest they dig
 - Verdict: fix (bigger job)
 - Ideas: make more sense and have more depth. (The code is an ant colony, not Langton's ant.)
+- Done: rebuilt and renamed (was Langton's Ants; the old name still opens it). Five ant jobs in one `ROLES` table, rooms with a purpose, limits on growth so the dirt never runs out, soldiers against invaders, birds, boot stomps, earthquakes and floods. Settings for start, time of day, colony size, growth speed, disasters, birds and invaders, scent trails.
 
 ### Boid Flock — Flocking birds with obstacles
 *Seen: dots are faint (phase 4 makes them more visible).*
