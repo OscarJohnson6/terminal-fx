@@ -16,6 +16,7 @@ from .nebula import NebulaMode
 from .fire import FireMode
 from .village import VillageWorldMode
 from .meteors import MeteorShowerMode
+from .fishtank import FishTankMode
 
 __all__ = [
     "ScrollMode",
@@ -36,4 +37,5 @@ __all__ = [
     "FireMode",
     "VillageWorldMode",
     "MeteorShowerMode",
+    "FishTankMode",
 ]

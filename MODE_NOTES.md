@@ -36,6 +36,8 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Verdict: fix (bigger job, take time)
 - Ideas: each projectile has an explosion radius (no single random pixel lost); different projectiles with different blast sizes; the castle repairs faster the more damaged it is, so it never falls.
 - Ideas: a Tower class that knows its size compared to the enemy (decides projectiles and repair speed), stones that fall instead of floating, and a target shape it rebuilds toward.
+- Ideas: a cannon or catapult gets built on each tower for stronger or extra attacks; the other tower has to destroy it. Keep the flags that appear after a while.
+- Bug: pixels start to fall, stop in mid-air before landing, then get rebuilt there. Nothing checks whether a block has support under it.
 
 ### Crystal Vine — Shimmering vine and crystals
 - Verdict: keep
@@ -73,7 +75,8 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 
 ### Neon Subway — Cyber tunnel with trains
 - Verdict: fix (redesign)
-- Ideas: liked, but a bit awkward with some random things in it. Open to ideas.
+- Ideas: liked for its retro racer feel, so rename it and make it a race track or roller coaster: turns and hills in the path ahead, obstacles at the sides.
+- Ideas: a separate subway mode seen from a platform (trains rush in, doors open, people get on, neon on a wet floor) could come later.
 
 ### Plasma — Demo-scene sine plasma
 - Verdict: remove (phase 4)

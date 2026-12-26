@@ -2,7 +2,6 @@
 // This file re-exports all the mode structs and their dependencies.
  
 pub mod shooting_stars;
-pub mod fish_tank;
 pub mod space_ship;
 pub mod tree;
 pub mod matrix;

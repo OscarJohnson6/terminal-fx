@@ -65,23 +65,28 @@ impl ColorProvider {
     /// A cycling accent colour, for modes that have no colours of their
     /// own. Natural uses the rainbow cycle these modes were designed with.
     pub fn get(&self, t: f64, x: i32) -> String {
+        let (r, g, b) = self.get_rgb(t, x);
+        rgb(r, g, b)
+    }
+
+    /// The same colour as numbers.
+    pub fn get_rgb(&self, t: f64, x: i32) -> Rgb {
         match self.mode {
             ColorMode::Natural | ColorMode::Rainbow => {
                 let r = ((t * self.speed + x as f64 * 0.1).sin() * 127.0 + 128.0) as u8;
                 let g = ((t * self.speed + x as f64 * 0.1 + 2.0).sin() * 127.0 + 128.0) as u8;
                 let b = ((t * self.speed + x as f64 * 0.1 + 4.0).sin() * 127.0 + 128.0) as u8;
-                rgb(r, g, b)
+                (r, g, b)
             }
             ColorMode::Ocean => self.lerp_color(t, x, (0, 20, 100), (64, 224, 208)),
             ColorMode::Sunset => self.lerp_color(t, x, (100, 60, 40), (255, 120, 80)),
-            ColorMode::Matrix => rgb(0, 255, 70),
+            ColorMode::Matrix => (0, 255, 70),
         }
     }
 
-    fn lerp_color(&self, t: f64, x: i32, low: Rgb, high: Rgb) -> String {
+    fn lerp_color(&self, t: f64, x: i32, low: Rgb, high: Rgb) -> Rgb {
         let factor = ((t * self.speed + x as f64 * 0.05).sin() + 1.0) / 2.0;
-        let (r, g, b) = mix(low, high, factor);
-        rgb(r, g, b)
+        mix(low, high, factor)
     }
 
     /// Per-mode tint hook. Themes are applied by `Grade` now, so this

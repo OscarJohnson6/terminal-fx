@@ -198,13 +198,14 @@ impl CanvasEngine {
         self.upscaler.set_style(PixelStyle::from_idx(style), sharpness.clamp(0.0, 1.0));
     }
 
-    /// JSON list of every mode: `[{"id","name","desc"}, ...]`.
+    /// JSON list of every mode: `[{"id","name","desc","text"}, ...]`.
+    /// `text` is true when the mode draws only text characters.
     pub fn mode_list() -> String {
         let entries: Vec<String> = MODES
             .iter()
             .map(|e| format!(
-                r#"{{"id":"{}","name":"{}","desc":"{}"}}"#,
-                json_escape(e.id), json_escape(e.name), json_escape(e.desc),
+                r#"{{"id":"{}","name":"{}","desc":"{}","text":{}}}"#,
+                json_escape(e.id), json_escape(e.name), json_escape(e.desc), e.text_only,
             ))
             .collect();
         format!("[{}]", entries.join(","))

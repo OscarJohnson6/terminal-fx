@@ -6,7 +6,8 @@
 //
 // Main change from v2:
 //   Instead of trying to wake balls only after they fall asleep, this version
-//   actively manages energy during every wall/collision event.
+//   actively manages energy during every wall/collision event. A ball that
+//   still gets stuck near the floor pops and shoots back in from the side.
 //
 // Physics style:
 //   - collisions ADD a little energy instead of always removing it
@@ -44,7 +45,8 @@ struct Ball {
     hue_seed: f64,
     spin: f64,
     trail: Vec<(f64, f64, f64)>, // x, y, age
-    idle_time: f64,
+    /// Seconds spent near the floor without getting away.
+    low_time: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -73,6 +75,10 @@ pub struct BounceMode {
     speed_factor: f64,
     color_provider: ColorProvider,
     balls: Vec<Ball>,
+    /// A popped ball and the seconds until it shoots back in.
+    waiting: Option<(Ball, f64)>,
+    /// Seconds until another ball may be popped.
+    relaunch_rest: f64,
     sparks: Vec<Spark>,
     rings: Vec<ImpactRing>,
     last_dims: Option<(u16, u16)>,
@@ -95,6 +101,11 @@ pub struct BounceMode {
 }
 
 const MAX_BALLS: usize = 20;
+/// A ball stuck in the bottom quarter this many seconds gets relaunched.
+const TIRED_AFTER: f64 = 3.5;
+const RELAUNCH_DELAY: f64 = 0.8;
+/// Shortest time between two relaunches.
+const RELAUNCH_GAP: f64 = 2.5;
 
 impl BounceMode {
     pub fn new(speed_factor: f64, color_provider: ColorProvider) -> Self {
@@ -106,6 +117,8 @@ impl BounceMode {
             speed_factor,
             color_provider,
             balls: Vec::new(),
+            waiting: None,
+            relaunch_rest: 0.0,
             sparks: Vec::new(),
             rings: Vec::new(),
             last_dims: None,
@@ -126,6 +139,7 @@ impl BounceMode {
 
     fn init_balls(&mut self, width: u16, height: u16) {
         self.balls.clear();
+        self.waiting = None;
         self.sparks.clear();
         self.rings.clear();
 
@@ -175,8 +189,57 @@ impl BounceMode {
                 hue_seed: rng.random_range(0.0..TAU),
                 spin: rng.random_range(-2.0..2.0),
                 trail: Vec::with_capacity(22),
-                idle_time: 0.0,
+                low_time: 0.0,
             });
+        }
+    }
+
+    /// Pop a ball that is stuck near the floor (one at a time), then shoot
+    /// it back in from a side wall at the ball lying lowest.
+    fn relaunch_tired_balls(&mut self, dt: f64, w: f64, ph: f64) {
+        for b in &mut self.balls {
+            let near_floor = b.y + b.radius > ph * 0.75;
+            b.low_time = if near_floor { b.low_time + dt } else { 0.0 };
+        }
+
+        if let Some((mut b, left)) = self.waiting.take() {
+            if left > dt {
+                self.waiting = Some((b, left - dt));
+                return;
+            }
+            let mut rng = rand::rng();
+            let from_left = rng.random_range(0..2) == 0;
+            b.x = if from_left { b.radius + 1.5 } else { w - b.radius - 2.5 };
+            b.y = ph * rng.random_range(0.25..0.55);
+            b.low_time = 0.0;
+            b.trail.clear();
+            let (tx, ty) = self
+                .balls
+                .iter()
+                .max_by(|a, c| a.y.total_cmp(&c.y))
+                .map(|o| (o.x, o.y - b.radius))
+                .unwrap_or((w * 0.5, b.y));
+            let (dx, dy) = (tx - b.x, ty - b.y);
+            let dist = dx.hypot(dy).max(1.0);
+            b.vx = self.max_speed * dx / dist;
+            b.vy = self.max_speed * dy / dist;
+            let color = self.ball_color(&b);
+            self.spawn_impact(b.x, b.y, 60.0, color);
+            self.balls.push(b);
+            return;
+        }
+
+        self.relaunch_rest -= dt;
+        if self.relaunch_rest > 0.0 { return; }
+        let tired = (0..self.balls.len())
+            .max_by(|&a, &c| self.balls[a].low_time.total_cmp(&self.balls[c].low_time))
+            .filter(|&i| self.balls[i].low_time > TIRED_AFTER);
+        if let Some(i) = tired {
+            let b = self.balls.remove(i);
+            let color = self.ball_color(&b);
+            self.spawn_impact(b.x, b.y, 80.0, color);
+            self.waiting = Some((b, RELAUNCH_DELAY));
+            self.relaunch_rest = RELAUNCH_GAP;
         }
     }
 
@@ -380,7 +443,7 @@ impl BounceMode {
 impl Mode for BounceMode {
     fn update(&mut self, dt: f64, width: u16, height: u16, _t_abs: f64) {
         let dims = (width, height);
-        if self.last_dims != Some(dims) || self.balls.is_empty() {
+        if self.last_dims != Some(dims) || (self.balls.is_empty() && self.waiting.is_none()) {
             self.last_dims = Some(dims);
             if width > 8 && height > 8 {
                 self.init_balls(width, height);
@@ -451,7 +514,6 @@ impl Mode for BounceMode {
                     magic = true;
                 }
                 b.vy = vy;
-                b.idle_time = 0.0;
 
                 if magic {
                     impacts.push((b.x, floor - r * 0.25, 30.0, (190, 140, 255)));
@@ -517,26 +579,6 @@ impl Mode for BounceMode {
                 }
             }
 
-            // Continuous anti-dormancy:
-            // If a ball's speed falls below the target for too long, inject a clean impulse.
-            let speed = Self::speed_of(b.vx, b.vy);
-            if speed < min_speed * 0.82 {
-                b.idle_time += dt;
-            } else {
-                b.idle_time = 0.0;
-            }
-
-            if b.idle_time > 0.25 {
-                let angle: f64 = rng.random_range(-2.55..-0.58); // upward-ish
-                let impulse = rng.random_range(min_speed * 0.85..min_speed * 1.45);
-                b.vx += angle.cos() * impulse;
-                b.vy += angle.sin() * impulse;
-                b.spin += rng.random_range(-1.4..1.4);
-                b.idle_time = 0.0;
-                Self::clamp_ball_velocity(min_speed, max_speed, b, &mut rng);
-                impacts.push((b.x, b.y, impulse, (255, 240, 150)));
-            }
-
             Self::clamp_ball_velocity(min_speed, max_speed, b, &mut rng);
         }
 
@@ -545,6 +587,7 @@ impl Mode for BounceMode {
         }
 
         self.handle_ball_collisions();
+        self.relaunch_tired_balls(dt, w, ph);
 
         for s in &mut self.sparks {
             s.x += s.vx * dt;
@@ -590,7 +633,8 @@ impl Mode for BounceMode {
                 let n = (value.round() as usize).clamp(1, MAX_BALLS);
                 if n != self.target_ball_count {
                     self.target_ball_count = n;
-                    self.balls.clear(); // respawned on the next update
+                    self.balls.clear();
+                    self.waiting = None; // respawned on the next update
                 }
             }
             _ => {}

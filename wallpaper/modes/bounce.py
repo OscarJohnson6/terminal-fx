@@ -30,8 +30,16 @@ class BounceMode(ModeBase):
 
         self.target_ball_count = 5
 
+        # A ball that stays near the floor this long pops, then shoots back
+        # in from the side and knocks the others around.
+        self.tired_after = 3.0
+        self.waiting: List[Dict] = []  # popped balls; "back" = seconds left
+        self.pops: List[Dict] = []     # {x, y, r, age, seed}
+
     def _init_balls(self, width: int, height: int):
         self.balls.clear()
+        self.waiting.clear()
+        self.pops.clear()
 
         # Slightly bigger minimum radius so the glyph looks more “round”,
         # especially on small terminals.
@@ -63,7 +71,47 @@ class BounceMode(ModeBase):
                 "vy": vy,
                 "radius": r,
                 "seed": seed,
+                "low": 0.0,
             })
+
+    def _retire_tired_balls(self, dt: float, height: int):
+        """Pop at most one ball that has been stuck near the floor."""
+        for b in self.balls:
+            near_floor = b["y"] + b["radius"] > height * 0.75
+            b["low"] = b["low"] + dt if near_floor else 0.0
+
+        tired = max(self.balls, key=lambda b: b["low"], default=None)
+        if tired and tired["low"] > self.tired_after and not self.waiting:
+            self.balls.remove(tired)
+            tired["back"] = 0.8
+            self.waiting.append(tired)
+            self._pop(tired)
+
+    def _relaunch(self, dt: float, width: int, height: int):
+        for b in self.waiting[:]:
+            b["back"] -= dt
+            if b["back"] > 0:
+                continue
+            self.waiting.remove(b)
+            r = b["radius"]
+            from_left = random.random() < 0.5
+            b["x"] = r + 1.0 if from_left else width - r - 2.0
+            b["y"] = height * random.uniform(0.25, 0.55)
+            b["low"] = 0.0
+
+            # Aim at the ball that is closest to the floor.
+            speed = max(35.0, 1.5 * math.sqrt(2 * self.g * height)) * max(0.5, self.speed_factor)
+            target = max(self.balls, key=lambda o: o["y"], default=None)
+            dx = (target["x"] - b["x"]) if target else width * (0.5 if from_left else -0.5)
+            dy = (target["y"] - r - b["y"]) if target else 0.0
+            dist = max(1.0, math.hypot(dx, dy))
+            b["vx"] = speed * dx / dist
+            b["vy"] = speed * dy / dist
+            self.balls.append(b)
+            self._pop(b)
+
+    def _pop(self, b: Dict):
+        self.pops.append({"x": b["x"], "y": b["y"], "r": b["radius"], "age": 0.0, "seed": b["seed"]})
 
     def _handle_ball_collisions(self):
         """
@@ -144,13 +192,14 @@ class BounceMode(ModeBase):
 
     def update(self, dt: float, width: int, height: int, t_abs: float):
         dims = (width, height)
-        if dims != self.last_dims or not self.balls:
+        if dims != self.last_dims or not (self.balls or self.waiting):
             self.last_dims = dims
             if width > 5 and height > 5:
                 self._init_balls(width, height)
             else:
                 return
 
+        dt = min(dt, 0.05)
         g = self.g * self.speed_factor
 
         for b in self.balls:
@@ -186,6 +235,12 @@ class BounceMode(ModeBase):
         # After wall collisions, resolve ball-ball collisions
         self._handle_ball_collisions()
 
+        self._retire_tired_balls(dt, height)
+        self._relaunch(dt, width, height)
+        for p in self.pops:
+            p["age"] += dt
+        self.pops = [p for p in self.pops if p["age"] < 0.5]
+
     def render(self, width: int, height: int, t_abs: float) -> str:
         buf = [[" " for _ in range(width)] for _ in range(height)]
 
@@ -205,5 +260,16 @@ class BounceMode(ModeBase):
                         if 0 <= x < width and 0 <= y < height:
                             ch = "O" if dx == 0 and dy == 0 else "o"
                             buf[y][x] = col + ch + RESET
+
+        # A pop is a ring of sparks flying outward.
+        for p in self.pops:
+            col = self.color_provider.get(t_abs, p["seed"])
+            reach = p["r"] + 10.0 * p["age"]
+            for i in range(12):
+                a = math.tau * i / 12
+                x = int(round(p["x"] + 1.6 * reach * math.cos(a)))
+                y = int(round(p["y"] + reach * math.sin(a)))
+                if 0 <= x < width and 0 <= y < height:
+                    buf[y][x] = col + ("*" if p["age"] < 0.25 else ".") + RESET
 
         return "\n".join("".join(row) for row in buf)

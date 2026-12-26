@@ -56,6 +56,8 @@ pub struct ModeEntry {
     pub name:  &'static str,
     pub desc:  &'static str,
     pub fps:   u32,
+    /// Draws only text characters, so the page's pixel styles do nothing.
+    pub text_only: bool,
     pub build: ModeBuilder,
 }
 
@@ -81,6 +83,8 @@ pub trait ModeDescriptor {
     const NAME: &'static str;
     const DESC: &'static str;
     const FPS:  u32;
+    /// Set to true for modes that draw only text characters, no blocks.
+    const TEXT_ONLY: bool = false;
 }
 
 // ── register_all! macro ───────────────────────────────────────────────────────
@@ -108,6 +112,7 @@ macro_rules! register_all {
                 name:  <$type as ModeDescriptor>::NAME,
                 desc:  <$type as ModeDescriptor>::DESC,
                 fps:   <$type as ModeDescriptor>::FPS,
+                text_only: <$type as ModeDescriptor>::TEXT_ONLY,
                 build: |speed, cp| Box::new(<$type>::new(speed, cp)),
             }, )+
         ];
@@ -155,7 +160,6 @@ mod descriptors {
         castle_siege::CastleSiegeMode,
         crystal_vine::CrystalVineMode,
         faction_wars::FactionWarsMode,
-        fish_tank::FishTankMode,
         landscape::LandscapeMode,
         matrix::MatrixMode,
         metaballs::MetaballsMode,
@@ -226,12 +230,6 @@ mod descriptors {
         const DESC: &'static str = "Tribes rise through the ages to rule the map";
         const FPS:  u32          = 50;
     }
-    impl ModeDescriptor for FishTankMode {
-        const ID:   &'static str = "fishtank";
-        const NAME: &'static str = "Fishtank";
-        const DESC: &'static str = "Bio-organic aquatic sim";
-        const FPS:  u32          = 60;
-    }
     impl ModeDescriptor for LandscapeMode {
         const ID:   &'static str = "landscape";
         const NAME: &'static str = "Landscape";
@@ -243,6 +241,7 @@ mod descriptors {
         const NAME: &'static str = "Matrix";
         const DESC: &'static str = "Encrypted data stream";
         const FPS:  u32          = 60;
+        const TEXT_ONLY: bool    = true;
     }
     impl ModeDescriptor for MetaballsMode {
         const ID:   &'static str = "metaballs";
@@ -261,6 +260,7 @@ mod descriptors {
         const NAME: &'static str = "Rain";
         const DESC: &'static str = "Storm with lightning";
         const FPS:  u32          = 60;
+        const TEXT_ONLY: bool    = true;
     }
     impl ModeDescriptor for RebirthCityMode {
         const ID:   &'static str = "rebirth";
@@ -273,6 +273,7 @@ mod descriptors {
         const NAME: &'static str = "Stars";
         const DESC: &'static str = "Hyperspace particle field";
         const FPS:  u32          = 60;
+        const TEXT_ONLY: bool    = true;
     }
     impl ModeDescriptor for SkyHarborMode {
         const ID:   &'static str = "skyharbor";
@@ -313,7 +314,7 @@ mod descriptors {
     impl ModeDescriptor for WarpMode {
         const ID:   &'static str = "warp";
         const NAME: &'static str = "Warp";
-        const DESC: &'static str = "Hyperspace star tunnel";
+        const DESC: &'static str = "Light-speed travel with jumps";
         const FPS:  u32          = 60;
     }
     impl ModeDescriptor for AntColonyMode {
@@ -385,7 +386,6 @@ register_all!(
     castle_siege::CastleSiegeMode,
     crystal_vine::CrystalVineMode,
     faction_wars::FactionWarsMode,
-    fish_tank::FishTankMode,
     landscape::LandscapeMode,
     matrix::MatrixMode,
     metaballs::MetaballsMode,

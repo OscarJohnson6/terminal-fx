@@ -29,6 +29,7 @@ def ask_mode() -> str:
         ("16", "fire",     "campfire / torch flames"),
         ("17", "village",  "tiny villages growing & fighting"),
         ("18", "meteors", "meteor shower + fragments"),
+        ("19", "fishtank", "aquarium with fish + bubbles"),
     ]
 
     print()
@@ -77,6 +78,8 @@ def ask_mode() -> str:
         "17": "village", "villages": "village", "worldbox": "village",
         # 18: meteor shower
         "18": "meteors", "meteors": "meteors", "meteor": "meteors", "meteor-shower": "meteors", "shower": "meteors",
+        # 19: fish tank
+        "19": "fishtank", "fishtank": "fishtank", "fish-tank": "fishtank", "fish": "fishtank", "aquarium": "fishtank",
     }
 
     while True:
@@ -93,7 +96,7 @@ def ask_mode() -> str:
         if mode is not None:
             return mode
 
-        print("Please type 1–12, a mode name, or 'q' to quit.")
+        print("Please type 1–19, a mode name, or 'q' to quit.")
 
 
 def ask_speed_factor() -> float:

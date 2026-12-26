@@ -19,7 +19,8 @@ from .modes import (
     FireworksMode, BurstsMode, ShootingStarMode, OrbsMode,
     BounceMode, PendulumMode, PulseMode, WormFieldMode,
     OrbitalsMode, SandMode,
-    NebulaMode, FireMode, VillageWorldMode, MeteorShowerMode
+    NebulaMode, FireMode, VillageWorldMode, MeteorShowerMode,
+    FishTankMode,
 )
 
 MODE_CLASSES = {
@@ -40,7 +41,8 @@ MODE_CLASSES = {
     "nebula":    NebulaMode,
     "fire":      FireMode,
     "village":   VillageWorldMode,
-    "meteors":    MeteorShowerMode,
+    "meteors":   MeteorShowerMode,
+    "fishtank":  FishTankMode,
 }
 
 
