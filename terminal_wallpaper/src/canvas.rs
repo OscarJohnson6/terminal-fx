@@ -1,12 +1,9 @@
 // ===================================================================
 //  src/canvas.rs  —  pixel frame buffer
 // ===================================================================
-//  PixelFrame is the render target for canvas/WASM modes.
-//  It replaces the ANSI String that terminal modes return.
-//
-//  Modes that already build a Vec<Vec<Rgb>> internally (metaballs,
-//  plasma, warp, etc.) implement canvas_render() by filling this
-//  frame instead of encoding half-block ANSI characters.
+//  PixelFrame is the RGBA buffer the web build fills: term_grid writes
+//  the terminal-sized "world" frame into one, and upscale enlarges it
+//  into another at the canvas's real pixel size.
 // ===================================================================
 
 pub type Rgb = (u8, u8, u8);
@@ -57,34 +54,3 @@ impl PixelFrame {
 // (cols × rows*2 for half-blocks).  This helper scales that grid to
 // fill the canvas frame, correctly averaging the two half-block rows.
 
-pub fn grid_into_frame(grid: &[Vec<Rgb>], frame: &mut PixelFrame) {
-    let gh = grid.len() as u32;
-    let gw = grid.first().map_or(0, |r| r.len()) as u32;
-    if gw == 0 || gh == 0 { return; }
-
-    let fw = frame.width;
-    let fh = frame.height;
-    let two_rows = gh == fh * 2; // half-block grid
-
-    for fy in 0..fh {
-        for fx in 0..fw {
-            let gx = ((fx as f64 / fw as f64) * gw as f64) as usize;
-            let gy = ((fy as f64 / fh as f64) * gh as f64) as usize;
-
-            let (r, g, b) = if two_rows {
-                let (r1, g1, b1) = grid[gy.min(gh as usize - 1)][gx.min(gw as usize - 1)];
-                let gy2          = (gy + 1).min(gh as usize - 1);
-                let (r2, g2, b2) = grid[gy2][gx.min(gw as usize - 1)];
-                (
-                    ((r1 as u16 + r2 as u16) >> 1) as u8,
-                    ((g1 as u16 + g2 as u16) >> 1) as u8,
-                    ((b1 as u16 + b2 as u16) >> 1) as u8,
-                )
-            } else {
-                grid[gy.min(gh as usize - 1)][gx.min(gw as usize - 1)]
-            };
-
-            frame.put(fx, fy, r, g, b);
-        }
-    }
-}

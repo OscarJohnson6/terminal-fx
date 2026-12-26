@@ -39,7 +39,7 @@
 //   potion_lab::PotionLabMode,
 
 use crate::ansi::{bg_rgb, rgb, RESET};
-use crate::color::{ColorMode, ColorProvider};
+use crate::color::ColorProvider;
 use crate::mode_base::Mode;
 use rand::RngExt;
 use std::f64::consts::TAU;
@@ -134,7 +134,6 @@ struct LabGeom {
 
 pub struct PotionLabMode {
     speed: f64,
-    color_provider: ColorProvider,
 
     time: f64,
     phase_time: f64,
@@ -151,10 +150,9 @@ pub struct PotionLabMode {
 }
 
 impl PotionLabMode {
-    pub fn new(speed: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color_provider: ColorProvider) -> Self {
         Self {
             speed,
-            color_provider,
             time: 0.0,
             phase_time: 0.0,
             phase: LabPhase::Idle,
@@ -192,7 +190,7 @@ impl PotionLabMode {
             let offset = rng.random_range(geom.cauldron_w * 0.65..w * 0.42) * side;
             let x = (geom.cauldron_x + offset).clamp(4.0, w - 5.0);
             let y = geom.table_y - rng.random_range(5.0..11.0);
-            let palette = potion_palette(self.color_provider.mode);
+            let palette = potion_palette();
 
             self.bottles.push(Bottle {
                 x,
@@ -210,7 +208,7 @@ impl PotionLabMode {
                 ParticleKind::Magic,
                 rng.random_range(0.0..w),
                 rng.random_range(ph * 0.18..geom.table_y - 8.0),
-                ambient_magic_color(self.color_provider.mode),
+                ambient_magic_color(),
             );
         }
 
@@ -251,7 +249,7 @@ impl PotionLabMode {
         let count = rng.random_range(4..=7);
         for i in 0..count {
             let kind = random_ingredient(&mut rng);
-            let color = ingredient_color(kind, self.color_provider.mode);
+            let color = ingredient_color(kind);
             let spread = (i as f64 / count as f64 - 0.5) * geom.cauldron_w * 1.25;
 
             self.ingredients.push(Ingredient {
@@ -280,7 +278,7 @@ impl PotionLabMode {
                 vy: rng.random_range(3.0..11.0),
                 spin: rng.random_range(0.0..TAU),
                 kind,
-                color: ingredient_color(kind, self.color_provider.mode),
+                color: ingredient_color(kind),
                 active: true,
             });
         }
@@ -342,7 +340,7 @@ impl PotionLabMode {
     fn spawn_reaction_particles(&mut self, width: u16, height: u16) {
         let mut rng = rand::rng();
         let geom = lab_geom(width, height);
-        let potion = potion_color(self.color_provider.mode);
+        let potion = potion_color();
 
         let rate = match self.phase {
             LabPhase::Idle => 2,
@@ -368,8 +366,8 @@ impl PotionLabMode {
             };
 
             let c = match kind {
-                ParticleKind::Smoke => smoke_color(self.color_provider.mode),
-                ParticleKind::Spark | ParticleKind::Star => spark_color(self.color_provider.mode),
+                ParticleKind::Smoke => smoke_color(),
+                ParticleKind::Spark | ParticleKind::Star => spark_color(),
                 _ => potion,
             };
 
@@ -427,7 +425,7 @@ impl Mode for PotionLabMode {
                         self.spawn_particle(ParticleKind::Splash, x, y, c);
                     }
                     for _ in 0..4 {
-                        self.spawn_particle(ParticleKind::Spark, x, y, spark_color(self.color_provider.mode));
+                        self.spawn_particle(ParticleKind::Spark, x, y, spark_color());
                     }
                 }
 
@@ -450,7 +448,7 @@ impl Mode for PotionLabMode {
                             ParticleKind::Star,
                             geom.cauldron_x,
                             geom.cauldron_y - geom.cauldron_h,
-                            spark_color(self.color_provider.mode),
+                            spark_color(),
                         );
                     }
                 }
@@ -513,7 +511,7 @@ impl Mode for PotionLabMode {
         }
     }
 
-    fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
+    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
         let ph = h * 2;
@@ -521,16 +519,16 @@ impl Mode for PotionLabMode {
 
         let mut pix: Pix = vec![vec![(0, 0, 0); w]; ph];
 
-        paint_lab_background(&mut pix, w, ph, self.color_provider.mode, self.time);
-        paint_shelves(&mut pix, w, ph, self.color_provider.mode, self.time);
+        paint_lab_background(&mut pix, w, ph, self.time);
+        paint_shelves(&mut pix, w, ph, self.time);
 
         for bottle in &self.bottles {
             paint_bottle(&mut pix, w, ph, *bottle, self.time);
         }
 
-        paint_table(&mut pix, w, ph, &geom, self.color_provider.mode, self.time);
-        paint_cauldron_glow(&mut pix, w, ph, &geom, self.color_provider.mode, self.reaction_power, self.time);
-        paint_cauldron(&mut pix, w, ph, &geom, self.color_provider.mode, self.reaction_power, self.time);
+        paint_table(&mut pix, w, ph, &geom, self.time);
+        paint_cauldron_glow(&mut pix, w, ph, &geom, self.reaction_power, self.time);
+        paint_cauldron(&mut pix, w, ph, &geom, self.reaction_power, self.time);
 
         for ing in &self.ingredients {
             if ing.active {
@@ -543,14 +541,14 @@ impl Mode for PotionLabMode {
         }
 
         if self.phase == LabPhase::Result {
-            paint_result(&mut pix, w, ph, &geom, self.result, self.result_seed, self.phase_time, self.color_provider.mode);
+            paint_result(&mut pix, w, ph, &geom, self.result, self.result_seed, self.phase_time);
         }
 
         paint_foreground_tools(&mut pix, w, ph, &geom, self.time);
-        paint_phase_runes(&mut pix, w, ph, self.phase, self.phase_time, self.color_provider.mode);
+        paint_phase_runes(&mut pix, w, ph, self.phase, self.phase_time);
         paint_vignette(&mut pix, w, ph);
 
-        half_blocks(&pix, w, h, &self.color_provider, t_abs)
+        half_blocks(&pix, w, h)
     }
 }
 
@@ -596,19 +594,14 @@ fn random_result(rng: &mut impl RngExt) -> ResultKind {
 
 // ── Painting ─────────────────────────────────────────────────────────────────
 
-fn paint_lab_background(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64) {
-    let (top, bottom) = match mode {
-        ColorMode::Ocean => ((5, 18, 34), (18, 48, 66)),
-        ColorMode::Sunset => ((38, 18, 24), (78, 42, 32)),
-        ColorMode::Matrix => ((0, 12, 7), (8, 35, 18)),
-        ColorMode::Rainbow => ((16, 12, 32), (46, 28, 62)),
-    };
+fn paint_lab_background(pix: &mut Pix, w: usize, ph: usize, time: f64) {
+    let (top, bottom) = ((16, 12, 32), (46, 28, 62));
 
     for y in 0..ph {
         let t = y as f64 / ph.max(1) as f64;
         let mut col = lerp(top, bottom, t.powf(0.82));
         let wave = ((time * 0.25 + y as f64 * 0.05).sin() + 1.0) * 0.5;
-        col = blend(col, potion_color(mode), wave * 0.018);
+        col = blend(col, potion_color(), wave * 0.018);
 
         for x in 0..w {
             pix[y][x] = col;
@@ -628,13 +621,8 @@ fn paint_lab_background(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, tim
     }
 }
 
-fn paint_shelves(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64) {
-    let shelf_col = match mode {
-        ColorMode::Ocean => (68, 52, 42),
-        ColorMode::Sunset => (88, 48, 30),
-        ColorMode::Matrix => (35, 58, 35),
-        ColorMode::Rainbow => (66, 42, 58),
-    };
+fn paint_shelves(pix: &mut Pix, w: usize, ph: usize, time: f64) {
+    let shelf_col = (66, 42, 58);
 
     for y in [ph as f64 * 0.24, ph as f64 * 0.39] {
         paint_rect(pix, w, ph, w as f64 * 0.05, y, w as f64 * 0.90, 2.5, shelf_col, 0.74);
@@ -673,13 +661,8 @@ fn paint_bottle(pix: &mut Pix, w: usize, ph: usize, bottle: Bottle, time: f64) {
     paint_soft_circle(pix, w, ph, x - 1.2, y - h * 0.18, 0.8, (255, 255, 255), 0.18);
 }
 
-fn paint_table(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, mode: ColorMode, time: f64) {
-    let wood = match mode {
-        ColorMode::Ocean => (58, 44, 38),
-        ColorMode::Sunset => (88, 48, 30),
-        ColorMode::Matrix => (34, 48, 32),
-        ColorMode::Rainbow => (70, 42, 50),
-    };
+fn paint_table(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, time: f64) {
+    let wood = (70, 42, 50);
 
     paint_rect(pix, w, ph, 0.0, geom.table_y, w as f64, ph as f64 - geom.table_y, wood, 0.88);
     paint_rect(pix, w, ph, 0.0, geom.table_y, w as f64, 3.0, (120, 82, 50), 0.56);
@@ -693,8 +676,8 @@ fn paint_table(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, mode: ColorMo
     }
 }
 
-fn paint_cauldron_glow(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, mode: ColorMode, power: f64, time: f64) {
-    let potion = potion_color(mode);
+fn paint_cauldron_glow(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, power: f64, time: f64) {
+    let potion = potion_color();
     let pulse = ((time * 4.0).sin() + 1.0) * 0.5;
     let p = power.clamp(0.0, 1.2);
 
@@ -718,18 +701,13 @@ fn paint_cauldron_glow(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, mode:
         geom.cauldron_y + geom.cauldron_h * 0.26,
         geom.cauldron_w * 0.70,
         geom.cauldron_h * 0.35,
-        spark_color(mode),
+        spark_color(),
         0.04 + p * 0.08,
     );
 }
 
-fn paint_cauldron(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, mode: ColorMode, power: f64, time: f64) {
-    let metal = match mode {
-        ColorMode::Ocean => (42, 58, 66),
-        ColorMode::Sunset => (65, 42, 36),
-        ColorMode::Matrix => (26, 50, 34),
-        ColorMode::Rainbow => (48, 40, 58),
-    };
+fn paint_cauldron(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, power: f64, time: f64) {
+    let metal = (48, 40, 58);
 
     let cx = geom.cauldron_x;
     let cy = geom.cauldron_y;
@@ -741,7 +719,7 @@ fn paint_cauldron(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, mode: Colo
     paint_ellipse(pix, w, ph, cx, cy, cw * 0.52, ch * 0.55, metal, 0.92);
 
     // opening/potion surface
-    let potion = potion_color(mode);
+    let potion = potion_color();
     let surface_y = cy - ch * 0.35;
     paint_ellipse(pix, w, ph, cx, surface_y, cw * 0.45, ch * 0.20, (8, 7, 9), 0.94);
     let wave = ((time * 5.0).sin() + 1.0) * 0.5;
@@ -776,7 +754,7 @@ fn paint_cauldron(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, mode: Colo
             cy + ch * 0.63 - flame * 2.0,
             2.0,
             4.5 + flame * 2.0,
-            spark_color(mode),
+            spark_color(),
             0.22 + power * 0.17,
         );
     }
@@ -852,14 +830,14 @@ fn paint_particle(pix: &mut Pix, w: usize, ph: usize, p: Particle) {
     }
 }
 
-fn paint_result(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, result: ResultKind, seed: f64, phase_time: f64, mode: ColorMode) {
+fn paint_result(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, result: ResultKind, seed: f64, phase_time: f64) {
     let cx = geom.cauldron_x;
     let base_y = geom.cauldron_y - geom.cauldron_h - 3.0;
     let rise = (phase_time / 2.0).clamp(0.0, 1.0);
     let y = base_y - rise * 10.0 + (phase_time * 2.0).sin() * 1.2;
 
-    let main = potion_color(mode);
-    let spark = spark_color(mode);
+    let main = potion_color();
+    let spark = spark_color();
 
     match result {
         ResultKind::Ghost => {
@@ -951,7 +929,7 @@ fn paint_foreground_tools(pix: &mut Pix, w: usize, ph: usize, geom: &LabGeom, ti
     paint_rect(pix, w, ph, bx + 8.0, by + 1.0, 6.0, 3.0, (210, 185, 130), 0.46);
 }
 
-fn paint_phase_runes(pix: &mut Pix, w: usize, ph: usize, phase: LabPhase, phase_time: f64, mode: ColorMode) {
+fn paint_phase_runes(pix: &mut Pix, w: usize, ph: usize, phase: LabPhase, phase_time: f64) {
     let count = match phase {
         LabPhase::Idle => 1,
         LabPhase::Dropping => 2,
@@ -961,11 +939,11 @@ fn paint_phase_runes(pix: &mut Pix, w: usize, ph: usize, phase: LabPhase, phase_
     };
 
     let col = match phase {
-        LabPhase::Idle => ambient_magic_color(mode),
-        LabPhase::Dropping => spark_color(mode),
-        LabPhase::Brewing => potion_color(mode),
+        LabPhase::Idle => ambient_magic_color(),
+        LabPhase::Dropping => spark_color(),
+        LabPhase::Brewing => potion_color(),
         LabPhase::Result => (255, 245, 180),
-        LabPhase::Cooldown => smoke_color(mode),
+        LabPhase::Cooldown => smoke_color(),
     };
 
     for i in 0..count {
@@ -989,52 +967,27 @@ fn paint_vignette(pix: &mut Pix, w: usize, ph: usize) {
 
 // ── Colors ───────────────────────────────────────────────────────────────────
 
-fn potion_palette(mode: ColorMode) -> &'static [Rgb] {
-    match mode {
-        ColorMode::Ocean => &[(60, 190, 240), (80, 220, 210), (130, 180, 255), (160, 230, 245)],
-        ColorMode::Sunset => &[(255, 130, 60), (255, 190, 75), (235, 70, 85), (255, 100, 140)],
-        ColorMode::Matrix => &[(60, 255, 105), (30, 210, 70), (115, 255, 135), (180, 255, 90)],
-        ColorMode::Rainbow => &[(190, 90, 255), (255, 90, 180), (90, 220, 255), (255, 210, 85)],
-    }
+fn potion_palette() -> &'static [Rgb] {
+    &[(190, 90, 255), (255, 90, 180), (90, 220, 255), (255, 210, 85)]
 }
 
-fn potion_color(mode: ColorMode) -> Rgb {
-    match mode {
-        ColorMode::Ocean => (80, 205, 245),
-        ColorMode::Sunset => (255, 125, 60),
-        ColorMode::Matrix => (60, 255, 105),
-        ColorMode::Rainbow => (190, 90, 255),
-    }
+fn potion_color() -> Rgb {
+    (190, 90, 255)
 }
 
-fn spark_color(mode: ColorMode) -> Rgb {
-    match mode {
-        ColorMode::Ocean => (165, 235, 255),
-        ColorMode::Sunset => (255, 210, 90),
-        ColorMode::Matrix => (160, 255, 105),
-        ColorMode::Rainbow => (255, 170, 245),
-    }
+fn spark_color() -> Rgb {
+    (255, 170, 245)
 }
 
-fn smoke_color(mode: ColorMode) -> Rgb {
-    match mode {
-        ColorMode::Ocean => (110, 150, 170),
-        ColorMode::Sunset => (130, 92, 76),
-        ColorMode::Matrix => (55, 110, 70),
-        ColorMode::Rainbow => (120, 95, 145),
-    }
+fn smoke_color() -> Rgb {
+    (120, 95, 145)
 }
 
-fn ambient_magic_color(mode: ColorMode) -> Rgb {
-    match mode {
-        ColorMode::Ocean => (100, 210, 255),
-        ColorMode::Sunset => (255, 160, 80),
-        ColorMode::Matrix => (80, 245, 120),
-        ColorMode::Rainbow => (220, 120, 255),
-    }
+fn ambient_magic_color() -> Rgb {
+    (220, 120, 255)
 }
 
-fn ingredient_color(kind: IngredientKind, mode: ColorMode) -> Rgb {
+fn ingredient_color(kind: IngredientKind) -> Rgb {
     let base = match kind {
         IngredientKind::Crystal => (100, 210, 255),
         IngredientKind::Leaf => (85, 210, 90),
@@ -1046,25 +999,7 @@ fn ingredient_color(kind: IngredientKind, mode: ColorMode) -> Rgb {
         IngredientKind::MoonDrop => (170, 205, 255),
     };
 
-    match mode {
-        ColorMode::Ocean => blend(base, (90, 210, 255), 0.12),
-        ColorMode::Sunset => blend(base, (255, 120, 60), 0.12),
-        ColorMode::Matrix => blend(base, (60, 255, 100), 0.16),
-        ColorMode::Rainbow => base,
-    }
-}
-
-fn lab_theme_tint(color_provider: &ColorProvider, base: Rgb, t: f64, x: i32, y: i32) -> Rgb {
-    // Soft scene-grade, not a full rainbow wash.
-    match color_provider.mode {
-        ColorMode::Rainbow => {
-            let pulse = ((t * 0.55 + (x + y) as f64 * 0.018).sin() + 1.0) * 0.5;
-            blend(base, (205, 85, 255), 0.030 + pulse * 0.032)
-        }
-        ColorMode::Ocean => blend(base, (55, 145, 190), 0.11),
-        ColorMode::Sunset => blend(base, (255, 125, 65), 0.11),
-        ColorMode::Matrix => blend(base, (35, 220, 85), 0.15),
-    }
+    base
 }
 
 // ── Primitive drawing ─────────────────────────────────────────────────────────
@@ -1245,7 +1180,7 @@ fn darken(c: Rgb, f: f64) -> Rgb {
     )
 }
 
-fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_abs: f64) -> String {
+fn half_blocks(pix: &Pix, w: usize, h: usize) -> String {
     let mut out = String::with_capacity(w * h * 24);
 
     let mut last_fg: Option<Rgb> = None;
@@ -1259,8 +1194,8 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
             let base_fg = pix[upper][x];
             let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
 
-            let fg = lab_theme_tint(color_provider, base_fg, t_abs, x as i32, upper as i32);
-            let bg = lab_theme_tint(color_provider, base_bg, t_abs, x as i32, lower as i32);
+            let fg = base_fg;
+            let bg = base_bg;
 
             if Some(fg) != last_fg {
                 out.push_str(&rgb(fg.0, fg.1, fg.2));

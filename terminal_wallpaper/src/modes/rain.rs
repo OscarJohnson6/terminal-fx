@@ -3,7 +3,7 @@
 // Rain columns, splash particles, rolling thunder flashes, and forked lightning.
 
 use crate::ansi::{rgb, RESET};
-use crate::color::{ColorProvider, ColorMode};
+use crate::color::ColorProvider;
 use crate::mode_base::Mode;
 use rand::RngExt;
 
@@ -28,7 +28,6 @@ struct Lightning {
 
 pub struct RainMode {
     speed:               f64,
-    color:               ColorProvider,
     columns:             Vec<Vec<Droplet>>,
     splashes:            Vec<Splash>,
     bolts:               Vec<Lightning>,
@@ -40,9 +39,9 @@ pub struct RainMode {
 }
 
 impl RainMode {
-    pub fn new(speed: f64, color: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color: ColorProvider) -> Self {
         Self {
-            speed, color,
+            speed,
             columns: Vec::new(), splashes: Vec::new(), bolts: Vec::new(),
             lightning_timer: 0.0, lightning_interval: 0.0,
             thunder_glow: 0.0, bg_flash: 0.0,
@@ -157,14 +156,9 @@ impl Mode for RainMode {
                 let row = drop.y as usize;
                 if row < h {
                     let ch = CHARS[drop.char_idx % CHARS.len()];
-                    let (r, g, b) = match self.color.mode {
-                        ColorMode::Matrix => (0, 180, 60),
-                        ColorMode::Sunset => (140, 100, 90),
-                        ColorMode::Ocean  => (60, 130, 220),
-                        _                 => {
-                            let v = (((col as f64 * 0.3 + t_abs * 2.1).sin() + 1.0) * 20.0) as u8 + 90;
-                            (v.saturating_sub(40), v.saturating_sub(10), v.saturating_add(30))
-                        }
+                    let (r, g, b) = {
+                        let v = (((col as f64 * 0.3 + t_abs * 2.1).sin() + 1.0) * 20.0) as u8 + 90;
+                        (v.saturating_sub(40), v.saturating_sub(10), v.saturating_add(30))
                     };
                     buf[row][col] = format!("{}{}{}", rgb(r, g, b), ch, RESET);
                 }

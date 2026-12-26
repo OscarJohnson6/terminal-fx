@@ -26,9 +26,11 @@
 mod ansi;
 mod color;
 mod menu;
+mod leaf;
 mod mode_base;
 mod mode_registry;
 mod modes;
+mod pixel;
 mod canvas;
 
 use std::io::{self, Write};
@@ -44,7 +46,7 @@ use crossterm::{
     },
 };
 
-use color::{ColorMode, ColorProvider};
+use color::{ColorMode, ColorProvider, Grade};
 use mode_base::Mode;
 use mode_registry::{find_mode, menu_entries, ModeEntry, MODES};
 
@@ -111,7 +113,8 @@ fn parse_args() -> LaunchConfig {
 /// unrecognised input so the caller can fall back to a default.
 fn parse_theme(value: &str) -> Option<ColorMode> {
     match value.to_ascii_lowercase().as_str() {
-        "default" | "rainbow" => Some(ColorMode::Rainbow),
+        "default" | "none" | "natural" => Some(ColorMode::Natural),
+        "rainbow" => Some(ColorMode::Rainbow),
         "ocean" => Some(ColorMode::Ocean),
         "sunset" => Some(ColorMode::Sunset),
         "matrix" => Some(ColorMode::Matrix),
@@ -133,7 +136,8 @@ fn parse_speed(value: &str) -> Option<f64> {
 
 fn theme_name(theme: ColorMode) -> &'static str {
     match theme {
-        ColorMode::Rainbow => "Default",
+        ColorMode::Natural => "No tint",
+        ColorMode::Rainbow => "Rainbow",
         ColorMode::Ocean => "Ocean",
         ColorMode::Sunset => "Sunset",
         ColorMode::Matrix => "Matrix",
@@ -143,10 +147,11 @@ fn theme_name(theme: ColorMode) -> &'static str {
 /// Cycle to the next theme — used by the live `T` hotkey.
 fn next_theme(theme: ColorMode) -> ColorMode {
     match theme {
+        ColorMode::Natural => ColorMode::Rainbow,
         ColorMode::Rainbow => ColorMode::Ocean,
         ColorMode::Ocean => ColorMode::Sunset,
         ColorMode::Sunset => ColorMode::Matrix,
-        ColorMode::Matrix => ColorMode::Rainbow,
+        ColorMode::Matrix => ColorMode::Natural,
     }
 }
 
@@ -160,7 +165,7 @@ fn print_cli_help() {
     println!();
     println!("Options:");
     println!("  -m, --mode <id>       Launch a mode directly");
-    println!("  -t, --theme <name>    default | ocean | sunset | matrix");
+    println!("  -t, --theme <name>    none | rainbow | ocean | sunset | matrix");
     println!("  -s, --speed <value>   slow | normal | fast | ludicrous | number");
     println!("      --fps <number>    Override the mode's recommended FPS");
     println!("      --list            List available modes");
@@ -229,7 +234,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         let state = RuntimeState {
-            theme: args.theme.unwrap_or(ColorMode::Rainbow),
+            theme: args.theme.unwrap_or(ColorMode::Natural),
             speed: args.speed.unwrap_or(1.0),
             fps: args.fps.unwrap_or(entry.fps).clamp(1, 240),
         };
@@ -275,8 +280,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// Called both at first launch and whenever a hotkey rebuilds the
 /// mode (so it picks up changed speed / theme).
 fn build_runtime_mode(entry: &'static ModeEntry, state: RuntimeState) -> Box<dyn Mode> {
-    let color_provider = ColorProvider::new(state.theme, state.speed);
-    (entry.build)(state.speed, color_provider)
+    // Modes draw in their own colours; the theme is graded onto the
+    // finished frame in the frame loop.
+    (entry.build)(state.speed, ColorProvider::natural(state.speed))
 }
 
 // ── The frame loop ─────────────────────────────────────────────────
@@ -381,9 +387,8 @@ fn run_mode_live(entry: &'static ModeEntry, mut state: RuntimeState) -> io::Resu
                                 overlay_dirty = true;
                             }
                             KeyCode::Char('t') | KeyCode::Char('T') => {
+                                // Grading only: no need to restart the mode.
                                 state.theme = next_theme(state.theme);
-                                mode = build_runtime_mode(entry, state);
-                                last_frame = Instant::now();
                                 overlay_dirty = true;
                             }
                             _ => {}
@@ -402,6 +407,9 @@ fn run_mode_live(entry: &'static ModeEntry, mut state: RuntimeState) -> io::Resu
         let (width, height) = crossterm::terminal::size()?;
         mode.update(dt, width, height, t_abs);
         let frame = mode.render(width, height, t_abs);
+        let mut grade = Grade::new(state.theme, color::DEFAULT_STRENGTH);
+        grade.time = t_abs;
+        let frame = if grade.is_off() { frame } else { grade.apply_ansi(&frame) };
 
         let show_startup_hint = Instant::now() < startup_help_until;
         let show_overlay = help_pinned || show_startup_hint;

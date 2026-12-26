@@ -30,7 +30,7 @@
 //   lava_lamp::LavaLampMode,
 
 use crate::ansi::{bg_rgb, rgb, RESET};
-use crate::color::{ColorMode, ColorProvider};
+use crate::color::ColorProvider;
 use crate::mode_base::Mode;
 use rand::RngExt;
 use std::f64::consts::TAU;
@@ -86,7 +86,6 @@ struct LampGeom {
 
 pub struct LavaLampMode {
     speed: f64,
-    color_provider: ColorProvider,
 
     time: f64,
     blobs: Vec<Blob>,
@@ -97,10 +96,9 @@ pub struct LavaLampMode {
 }
 
 impl LavaLampMode {
-    pub fn new(speed: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color_provider: ColorProvider) -> Self {
         Self {
             speed,
-            color_provider,
             time: 0.0,
             blobs: Vec::new(),
             bubbles: Vec::new(),
@@ -125,7 +123,7 @@ impl LavaLampMode {
             let y = geom.top + (geom.bottom - geom.top) * y_frac;
             let half_w = lamp_half_width(&geom, y) * 0.72;
 
-            let palette = wax_palette(self.color_provider.mode);
+            let palette = wax_palette();
             let color = palette[rng.random_range(0..palette.len())];
 
             self.blobs.push(Blob {
@@ -356,7 +354,7 @@ impl Mode for LavaLampMode {
 
         self.bubbles.retain(|b| b.life > 0.0);
 
-        let heat_color = heat_color_for_mode(self.color_provider.mode);
+        let heat_color = heat_color_for_mode();
         if rng.random_range(0.0..1.0) < 0.18 {
             self.spawn_spark(
                 geom.cx + rng.random_range(-geom.max_w * 0.25..geom.max_w * 0.25),
@@ -376,7 +374,7 @@ impl Mode for LavaLampMode {
         self.sparks.retain(|s| s.life > 0.0);
     }
 
-    fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
+    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
         let ph = h * 2;
@@ -384,9 +382,9 @@ impl Mode for LavaLampMode {
         let geom = lamp_geom(width, height);
         let mut pix: Pix = vec![vec![(0, 0, 0); w]; ph];
 
-        paint_background(&mut pix, w, ph, self.color_provider.mode, self.time);
-        paint_lamp_glow(&mut pix, w, ph, &geom, self.color_provider.mode, self.time);
-        paint_lamp_liquid(&mut pix, w, ph, &geom, self.color_provider.mode, self.time);
+        paint_background(&mut pix, w, ph, self.time);
+        paint_lamp_glow(&mut pix, w, ph, &geom, self.time);
+        paint_lamp_liquid(&mut pix, w, ph, &geom, self.time);
 
         for blob in &self.blobs {
             paint_blob(&mut pix, w, ph, &geom, *blob, self.time);
@@ -401,11 +399,11 @@ impl Mode for LavaLampMode {
         }
 
         paint_glass(&mut pix, w, ph, &geom, self.time);
-        paint_base_and_cap(&mut pix, w, ph, &geom, self.color_provider.mode, self.time);
-        paint_table_reflection(&mut pix, w, ph, &geom, self.color_provider.mode, self.time);
+        paint_base_and_cap(&mut pix, w, ph, &geom, self.time);
+        paint_table_reflection(&mut pix, w, ph, &geom, self.time);
         paint_vignette(&mut pix, w, ph);
 
-        half_blocks(&pix, w, h, &self.color_provider, t_abs)
+        half_blocks(&pix, w, h)
     }
 }
 
@@ -442,25 +440,15 @@ fn lamp_half_width(g: &LampGeom, y: f64) -> f64 {
 
 // ── Painting ─────────────────────────────────────────────────────────────────
 
-fn paint_background(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64) {
-    let (top, bottom) = match mode {
-        ColorMode::Ocean => ((4, 16, 30), (14, 42, 65)),
-        ColorMode::Sunset => ((40, 16, 26), (92, 44, 32)),
-        ColorMode::Matrix => ((0, 10, 6), (6, 34, 16)),
-        ColorMode::Rainbow => ((12, 10, 28), (44, 30, 62)),
-    };
+fn paint_background(pix: &mut Pix, w: usize, ph: usize, time: f64) {
+    let (top, bottom) = ((12, 10, 28), (44, 30, 62));
 
     for y in 0..ph {
         let yf = y as f64 / ph.max(1) as f64;
         let mut col = lerp(top, bottom, yf.powf(0.85));
 
         let wall_wave = ((time * 0.18 + y as f64 * 0.065).sin() + 1.0) * 0.5;
-        let accent = match mode {
-            ColorMode::Ocean => (40, 105, 140),
-            ColorMode::Sunset => (180, 75, 45),
-            ColorMode::Matrix => (20, 125, 50),
-            ColorMode::Rainbow => (150, 65, 210),
-        };
+        let accent = (150, 65, 210);
 
         col = blend(col, accent, wall_wave * 0.035);
 
@@ -477,8 +465,8 @@ fn paint_background(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f
     }
 }
 
-fn paint_lamp_glow(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, mode: ColorMode, time: f64) {
-    let heat = heat_color_for_mode(mode);
+fn paint_lamp_glow(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
+    let heat = heat_color_for_mode();
     let pulse = ((time * 0.9).sin() + 1.0) * 0.5;
 
     paint_soft_ellipse(
@@ -506,8 +494,8 @@ fn paint_lamp_glow(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, mode: Color
     );
 }
 
-fn paint_lamp_liquid(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, mode: ColorMode, time: f64) {
-    let liquid = liquid_color_for_mode(mode);
+fn paint_lamp_liquid(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
+    let liquid = liquid_color_for_mode();
     let top = g.top as i32;
     let bottom = g.bottom as i32;
 
@@ -531,7 +519,7 @@ fn paint_lamp_liquid(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, mode: Col
             let swirl = ((time * 0.5 + x as f64 * 0.05 + y as f64 * 0.025).sin() + 1.0) * 0.5;
 
             let mut col = blend(liquid, (255, 255, 255), inner * 0.055);
-            col = blend(col, heat_color_for_mode(mode), yf.powf(2.0) * 0.14);
+            col = blend(col, heat_color_for_mode(), yf.powf(2.0) * 0.14);
             col = blend(col, (255, 255, 255), swirl * 0.020);
 
             pix[y as usize][x as usize] = blend(pix[y as usize][x as usize], col, 0.56);
@@ -621,15 +609,10 @@ fn paint_glass(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
     }
 }
 
-fn paint_base_and_cap(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, mode: ColorMode, time: f64) {
-    let metal = match mode {
-        ColorMode::Ocean => (58, 78, 90),
-        ColorMode::Sunset => (105, 70, 48),
-        ColorMode::Matrix => (35, 75, 45),
-        ColorMode::Rainbow => (72, 62, 86),
-    };
+fn paint_base_and_cap(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
+    let metal = (72, 62, 86);
 
-    let heat = heat_color_for_mode(mode);
+    let heat = heat_color_for_mode();
     let pulse = ((time * 1.4).sin() + 1.0) * 0.5;
 
     // Cap.
@@ -686,9 +669,9 @@ fn paint_base_and_cap(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, mode: Co
     }
 }
 
-fn paint_table_reflection(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, mode: ColorMode, time: f64) {
+fn paint_table_reflection(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
     let table_y = (g.base_y + 5.0).min(ph as f64 - 2.0);
-    let col = heat_color_for_mode(mode);
+    let col = heat_color_for_mode();
 
     paint_rect(pix, w, ph, 0.0, table_y, w as f64, ph as f64 - table_y, (18, 15, 20), 0.52);
 
@@ -719,69 +702,25 @@ fn paint_vignette(pix: &mut Pix, w: usize, ph: usize) {
 
 // ── Color palettes ───────────────────────────────────────────────────────────
 
-fn wax_palette(mode: ColorMode) -> &'static [Rgb] {
-    match mode {
-        ColorMode::Ocean => &[
-            (55, 210, 245),
-            (60, 180, 230),
-            (95, 240, 210),
-            (80, 155, 255),
-        ],
-        ColorMode::Sunset => &[
-            (255, 105, 55),
-            (255, 155, 65),
-            (235, 70, 80),
-            (255, 195, 70),
-        ],
-        ColorMode::Matrix => &[
-            (60, 255, 95),
-            (25, 210, 70),
-            (110, 255, 130),
-            (35, 180, 55),
-        ],
-        ColorMode::Rainbow => &[
+fn wax_palette() -> &'static [Rgb] {
+    &[
             (255, 70, 135),
             (245, 110, 235),
             (255, 155, 65),
             (115, 210, 255),
-        ],
-    }
+        ]
 }
 
-fn liquid_color_for_mode(mode: ColorMode) -> Rgb {
-    match mode {
-        ColorMode::Ocean => (10, 42, 68),
-        ColorMode::Sunset => (62, 22, 26),
-        ColorMode::Matrix => (0, 30, 14),
-        ColorMode::Rainbow => (38, 20, 55),
-    }
+fn liquid_color_for_mode() -> Rgb {
+    (38, 20, 55)
 }
 
-fn heat_color_for_mode(mode: ColorMode) -> Rgb {
-    match mode {
-        ColorMode::Ocean => (75, 225, 255),
-        ColorMode::Sunset => (255, 135, 55),
-        ColorMode::Matrix => (85, 255, 105),
-        ColorMode::Rainbow => (255, 90, 185),
-    }
+fn heat_color_for_mode() -> Rgb {
+    (255, 90, 185)
 }
 
 fn heat_color_for_blob(blob: Rgb) -> Rgb {
     blend(blob, (255, 230, 140), 0.45)
-}
-
-fn lamp_theme_tint(color_provider: &ColorProvider, base: Rgb, t: f64, x: i32, y: i32) -> Rgb {
-    // Keep the actual wax/liquid palette readable. This is a soft grade,
-    // not the full global rainbow tint used by older modes.
-    match color_provider.mode {
-        ColorMode::Rainbow => {
-            let pulse = ((t * 0.55 + (x + y) as f64 * 0.018).sin() + 1.0) * 0.5;
-            blend(base, (220, 80, 255), 0.030 + pulse * 0.030)
-        }
-        ColorMode::Ocean => blend(base, (50, 145, 190), 0.10),
-        ColorMode::Sunset => blend(base, (255, 125, 65), 0.10),
-        ColorMode::Matrix => blend(base, (35, 220, 85), 0.14),
-    }
 }
 
 // ── Primitive drawing ─────────────────────────────────────────────────────────
@@ -925,7 +864,7 @@ fn darken(c: Rgb, f: f64) -> Rgb {
     )
 }
 
-fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_abs: f64) -> String {
+fn half_blocks(pix: &Pix, w: usize, h: usize) -> String {
     let mut out = String::with_capacity(w * h * 24);
 
     let mut last_fg: Option<Rgb> = None;
@@ -939,8 +878,8 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
             let base_fg = pix[upper][x];
             let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
 
-            let fg = lamp_theme_tint(color_provider, base_fg, t_abs, x as i32, upper as i32);
-            let bg = lamp_theme_tint(color_provider, base_bg, t_abs, x as i32, lower as i32);
+            let fg = base_fg;
+            let bg = base_bg;
 
             if Some(fg) != last_fg {
                 out.push_str(&rgb(fg.0, fg.1, fg.2));

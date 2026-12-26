@@ -34,7 +34,7 @@
 //   spirit_grove::SpiritGroveMode,
 
 use crate::ansi::{rgb, RESET};
-use crate::color::{ColorMode, ColorProvider};
+use crate::color::ColorProvider;
 use crate::mode_base::Mode;
 use rand::RngExt;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -105,7 +105,6 @@ enum Season {
 
 pub struct SpiritGroveMode {
     speed: f64,
-    color_provider: ColorProvider,
 
     time: f64,
     season_time: f64,
@@ -122,10 +121,9 @@ pub struct SpiritGroveMode {
 }
 
 impl SpiritGroveMode {
-    pub fn new(speed: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color_provider: ColorProvider) -> Self {
         Self {
             speed,
-            color_provider,
             time: 0.0,
             season_time: 0.0,
             season: Season::Spring,
@@ -490,11 +488,8 @@ fn gen_tree(
 
 impl SpiritGroveMode {
     fn paint_sky(&self, buf: &mut Vec<Vec<String>>, w: usize, h: usize, t_abs: f64) {
-        let (top, bottom) = match (self.season, self.color_provider.mode) {
-            (Season::Winter, _) => ((18, 24, 42), (62, 72, 88)),
-            (_, ColorMode::Ocean) => ((4, 34, 60), (20, 82, 105)),
-            (_, ColorMode::Sunset) => ((54, 22, 48), (150, 80, 58)),
-            (_, ColorMode::Matrix) => ((0, 18, 10), (8, 58, 28)),
+        let (top, bottom) = match self.season {
+            Season::Winter => ((18, 24, 42), (62, 72, 88)),
             _ => ((10, 24, 55), (60, 95, 115)),
         };
 
@@ -632,7 +627,7 @@ impl SpiritGroveMode {
                     * 0.18;
             }
 
-            let col = branch_color(seg.depth, self.season, self.color_provider.mode, tree.hue_shift);
+            let col = branch_color(seg.depth, self.season, tree.hue_shift);
             let ch = branch_char(seg.x2 - seg.x1, seg.y2 - seg.y1, seg.depth, self.season);
 
             draw_seg(buf, w, h, seg.x1, seg.y1, x2, y2, col, ch);
@@ -679,7 +674,7 @@ impl SpiritGroveMode {
             }
 
             let idx = ((t_abs * 1.4 + seg.x1 * 0.31 + seg.y1 * 0.17) as usize) % leaf_chars.len();
-            let col = leaf_color(self.season, self.color_provider.mode, hue_shift, gate);
+            let col = leaf_color(self.season, hue_shift, gate);
             buf[y as usize][x as usize] = format!("{}{}{}", rgb(col.0, col.1, col.2), leaf_chars[idx], RESET);
         }
     }
@@ -698,12 +693,7 @@ impl SpiritGroveMode {
                 continue;
             }
 
-            let col = match self.color_provider.mode {
-                ColorMode::Matrix => (80, 255, 120),
-                ColorMode::Ocean => (120, 225, 255),
-                ColorMode::Sunset => (255, 210, 110),
-                ColorMode::Rainbow => (230, 255, 130),
-            };
+            let col = (230, 255, 130);
 
             buf[y as usize][x as usize] = format!("{}✦{}", rgb(col.0, col.1, col.2), RESET);
         }
@@ -816,21 +806,16 @@ fn branch_char(dx: f64, dy: f64, depth: u32, season: Season) -> char {
     }
 }
 
-fn branch_color(depth: u32, season: Season, mode: ColorMode, shift: f64) -> (u8, u8, u8) {
+fn branch_color(depth: u32, season: Season, shift: f64) -> (u8, u8, u8) {
     let t = (depth as f64 / 8.0).clamp(0.0, 1.0);
 
-    let trunk = match mode {
-        ColorMode::Ocean => (58, 58, 50),
-        ColorMode::Sunset => (100, 50, 22),
-        ColorMode::Matrix => (38, 70, 35),
-        ColorMode::Rainbow => (82, 52, 22),
-    };
+    let trunk = (82, 52, 22);
 
-    let leaf = leaf_color(season, mode, shift, t);
+    let leaf = leaf_color(season, shift, t);
     lerp_rgb(trunk, leaf, t.powf(1.35))
 }
 
-fn leaf_color(season: Season, mode: ColorMode, shift: f64, amount: f64) -> (u8, u8, u8) {
+fn leaf_color(season: Season, shift: f64, amount: f64) -> (u8, u8, u8) {
     let base = match season {
         Season::Spring => (85, 220, 95),
         Season::Summer => (35, 180, 65),
@@ -841,12 +826,7 @@ fn leaf_color(season: Season, mode: ColorMode, shift: f64, amount: f64) -> (u8, 
         Season::Winter => (170, 190, 185),
     };
 
-    match mode {
-        ColorMode::Ocean => blend(base, (85, 170, 210), 0.16),
-        ColorMode::Sunset => blend(base, (255, 130, 65), 0.16),
-        ColorMode::Matrix => blend(base, (40, 255, 85), 0.20),
-        ColorMode::Rainbow => base,
-    }
+    base
 }
 
 fn lerp_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f64) -> (u8, u8, u8) {

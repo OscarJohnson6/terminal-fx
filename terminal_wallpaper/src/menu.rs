@@ -453,17 +453,19 @@ pub fn ask_mode(entries: &[(&str, &str, &str)]) -> Option<String> {
 
 pub fn ask_color_vibe() -> ColorMode {
     let items: &[(&str, &str)] = &[
-        ("Default", "Balanced / recommended"),
+        ("No tint", "The mode's own colours (recommended)"),
+        ("Rainbow", "Shifting hues"),
         ("Ocean", "Cool blue-green"),
         ("Sunset", "Warm orange-red"),
         ("Matrix", "Phosphor green"),
     ];
 
     match arrow_select("Select color vibe", items).ok().flatten().unwrap_or(0) {
-        1 => ColorMode::Ocean,
-        2 => ColorMode::Sunset,
-        3 => ColorMode::Matrix,
-        _ => ColorMode::Rainbow,
+        1 => ColorMode::Rainbow,
+        2 => ColorMode::Ocean,
+        3 => ColorMode::Sunset,
+        4 => ColorMode::Matrix,
+        _ => ColorMode::Natural,
     }
 }
 

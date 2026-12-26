@@ -30,7 +30,7 @@
 //   pub mod street_parallax;
 
 use crate::ansi::{bg_rgb, rgb, RESET};
-use crate::color::{ColorMode, ColorProvider};
+use crate::color::ColorProvider;
 use crate::mode_base::Mode;
 use rand::RngExt;
 
@@ -47,7 +47,7 @@ enum SignKind {
     Tech,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Building {
     x: f64,
     w: f64,
@@ -57,6 +57,49 @@ struct Building {
     window_color: Rgb,
     sign: Option<SignKind>,
     seed: f64,
+    /// Which windows are lit, row-major with `window_cols` per row. Fixed
+    /// to the building, so they scroll with it; see `Building::with_windows`.
+    lit: Vec<bool>,
+    window_cols: usize,
+}
+
+/// Share of windows lit when a building is created.
+const WINDOWS_LIT: f64 = 0.65;
+/// Average seconds before any one window switches on or off.
+const WINDOW_FLIP_SECS: f64 = 90.0;
+
+impl Building {
+    /// Window spacing in pixels (x, y): far buildings have sparser windows.
+    fn window_step(depth: f64) -> (usize, usize) {
+        if depth < 0.5 { (5, 6) } else { (4, 5) }
+    }
+
+    /// Give the building its window grid, about WINDOWS_LIT of them lit.
+    fn with_windows(mut self, rng: &mut impl RngExt) -> Self {
+        let (sx, sy) = Self::window_step(self.depth);
+        // Generous upper bounds; painting stops at the building's edges.
+        self.window_cols = self.w as usize / sx + 2;
+        let rows = self.h as usize / sy + 2;
+        self.lit = (0..self.window_cols * rows)
+            .map(|_| rng.random_range(0.0..1.0) < WINDOWS_LIT)
+            .collect();
+        self
+    }
+
+    /// Switch a few windows on or off. Each one flips about once every
+    /// WINDOW_FLIP_SECS, so the skyline changes slowly instead of flickering.
+    fn flip_windows(&mut self, dt: f64, rng: &mut impl RngExt) {
+        let chance = dt / WINDOW_FLIP_SECS;
+        for w in &mut self.lit {
+            if rng.random_range(0.0..1.0) < chance {
+                *w = !*w;
+            }
+        }
+    }
+
+    fn window_lit(&self, col: usize, row: usize) -> bool {
+        self.lit.get(row * self.window_cols + col).copied().unwrap_or(false)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -111,7 +154,6 @@ enum ParticleKind {
 
 pub struct StreetParallaxMode {
     speed: f64,
-    color_provider: ColorProvider,
     time: f64,
     camera: f64,
 
@@ -126,10 +168,9 @@ pub struct StreetParallaxMode {
 }
 
 impl StreetParallaxMode {
-    pub fn new(speed: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color_provider: ColorProvider) -> Self {
         Self {
             speed,
-            color_provider,
             time: 0.0,
             camera: 0.0,
             far_buildings: Vec::new(),
@@ -155,11 +196,7 @@ impl StreetParallaxMode {
         self.pedestrians.clear();
         self.particles.clear();
 
-        self.weather_rain = match self.color_provider.mode {
-            ColorMode::Ocean | ColorMode::Matrix => true,
-            ColorMode::Sunset => rng.random_range(0.0..1.0) < 0.25,
-            ColorMode::Rainbow => rng.random_range(0.0..1.0) < 0.45,
-        };
+        self.weather_rain = rng.random_range(0.0..1.0) < 0.45;
 
         let far_total = w * 3.2;
         let mid_total = w * 3.0;
@@ -177,7 +214,9 @@ impl StreetParallaxMode {
                 window_color: random_window_color(&mut rng),
                 sign: None,
                 seed: rng.random_range(0.0..9999.0),
-            });
+                lit: Vec::new(),
+                window_cols: 0,
+            }.with_windows(&mut rng));
             x += bw + rng.random_range(1.0..5.0);
         }
 
@@ -207,7 +246,9 @@ impl StreetParallaxMode {
                 window_color: random_window_color(&mut rng),
                 sign,
                 seed: rng.random_range(0.0..9999.0),
-            });
+                lit: Vec::new(),
+                window_cols: 0,
+            }.with_windows(&mut rng));
             x += bw + rng.random_range(1.0..4.0);
         }
 
@@ -275,11 +316,7 @@ impl StreetParallaxMode {
                 rng.random_range(-10.0..-4.0),
                 rng.random_range(55.0..82.0),
                 rng.random_range(0.45..0.85),
-                match self.color_provider.mode {
-                    ColorMode::Ocean => (105, 180, 215),
-                    ColorMode::Matrix => (80, 210, 120),
-                    _ => (120, 165, 190),
-                },
+                (120, 165, 190),
             ),
             ParticleKind::Exhaust => (
                 rng.random_range(-4.0..1.0),
@@ -325,6 +362,9 @@ impl Mode for StreetParallaxMode {
         self.camera += dt * 14.0;
 
         let mut rng = rand::rng();
+        for b in self.far_buildings.iter_mut().chain(self.mid_buildings.iter_mut()) {
+            b.flip_windows(dt, &mut rng);
+        }
         let w = width.max(1) as f64;
         let ph = height.max(1) as f64 * 2.0;
 
@@ -442,28 +482,28 @@ impl Mode for StreetParallaxMode {
         }
     }
 
-    fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
+    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
         let ph = h * 2;
 
         let mut pix: Pix = vec![vec![(0, 0, 0); w]; ph];
 
-        paint_sky(&mut pix, w, ph, self.color_provider.mode, self.time, self.weather_rain);
-        paint_far_glow(&mut pix, w, ph, self.color_provider.mode, self.time);
+        paint_sky(&mut pix, w, ph, self.time, self.weather_rain);
+        paint_far_glow(&mut pix, w, ph, self.time);
 
         for b in &self.far_buildings {
-            paint_building_layer(&mut pix, w, ph, b, self.camera, self.color_provider.mode, self.time);
+            paint_building_layer(&mut pix, w, ph, b, self.camera, self.time);
         }
 
-        paint_elevated_tracks(&mut pix, w, ph, self.time, self.camera, self.color_provider.mode);
+        paint_elevated_tracks(&mut pix, w, ph, self.time, self.camera);
 
         for b in &self.mid_buildings {
-            paint_building_layer(&mut pix, w, ph, b, self.camera, self.color_provider.mode, self.time);
+            paint_building_layer(&mut pix, w, ph, b, self.camera, self.time);
         }
 
-        paint_sidewalk(&mut pix, w, ph, self.color_provider.mode, self.time, self.weather_rain);
-        paint_road(&mut pix, w, ph, self.color_provider.mode, self.time, self.weather_rain);
+        paint_sidewalk(&mut pix, w, ph, self.time, self.weather_rain);
+        paint_road(&mut pix, w, ph, self.time, self.weather_rain);
 
         for p in &self.pedestrians {
             paint_pedestrian(&mut pix, w, ph, p, self.time);
@@ -473,7 +513,7 @@ impl Mode for StreetParallaxMode {
             paint_vehicle(&mut pix, w, ph, v, self.time, self.weather_rain);
         }
 
-        paint_foreground_poles(&mut pix, w, ph, self.camera, self.time, self.color_provider.mode);
+        paint_foreground_poles(&mut pix, w, ph, self.camera, self.time);
 
         for p in &self.particles {
             paint_particle(&mut pix, w, ph, p);
@@ -481,7 +521,7 @@ impl Mode for StreetParallaxMode {
 
         paint_vignette(&mut pix, w, ph);
 
-        half_blocks(&pix, w, h, &self.color_provider, t_abs)
+        half_blocks(&pix, w, h)
     }
 }
 
@@ -564,13 +604,8 @@ fn random_person_color(rng: &mut impl RngExt) -> Rgb {
 
 // ── Painting ─────────────────────────────────────────────────────────────────
 
-fn paint_sky(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64, rain: bool) {
-    let (top, bottom) = match mode {
-        ColorMode::Ocean => ((5, 22, 42), (18, 74, 105)),
-        ColorMode::Sunset => ((44, 16, 38), (145, 74, 48)),
-        ColorMode::Matrix => ((0, 12, 8), (8, 40, 22)),
-        ColorMode::Rainbow => ((12, 16, 42), (65, 35, 85)),
-    };
+fn paint_sky(pix: &mut Pix, w: usize, ph: usize, time: f64, rain: bool) {
+    let (top, bottom) = ((12, 16, 42), (65, 35, 85));
 
     for y in 0..ph {
         let yf = y as f64 / ph.max(1) as f64;
@@ -591,25 +626,15 @@ fn paint_sky(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64, rai
     // Moon / neon sun.
     let x = w as f64 * 0.76;
     let y = ph as f64 * 0.13;
-    let col = match mode {
-        ColorMode::Sunset => (255, 190, 110),
-        ColorMode::Matrix => (90, 255, 120),
-        ColorMode::Ocean => (155, 210, 245),
-        ColorMode::Rainbow => (255, 145, 210),
-    };
+    let col = (255, 145, 210);
 
     paint_soft_circle(pix, w, ph, x, y, 7.0, col, 0.62);
     paint_soft_circle(pix, w, ph, x, y, 24.0, col, 0.055);
 }
 
-fn paint_far_glow(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64) {
+fn paint_far_glow(pix: &mut Pix, w: usize, ph: usize, time: f64) {
     let horizon = ph as f64 * 0.54;
-    let col = match mode {
-        ColorMode::Ocean => (50, 160, 210),
-        ColorMode::Sunset => (255, 120, 70),
-        ColorMode::Matrix => (40, 230, 95),
-        ColorMode::Rainbow => (210, 90, 255),
-    };
+    let col = (210, 90, 255);
 
     for y in 0..ph {
         let d = ((y as f64 - horizon).abs() / (ph as f64 * 0.28)).clamp(0.0, 1.0);
@@ -622,14 +647,16 @@ fn paint_far_glow(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64
     }
 }
 
-fn paint_building_layer(pix: &mut Pix, w: usize, ph: usize, b: &Building, camera: f64, mode: ColorMode, time: f64) {
+fn paint_building_layer(pix: &mut Pix, w: usize, ph: usize, b: &Building, camera: f64, time: f64) {
     let ground = ph as f64 * if b.depth < 0.5 { 0.70 } else { 0.76 };
     let layer_width = w as f64 * 3.0;
     let mut x = b.x - camera * b.depth;
     x = ((x + layer_width) % layer_width) - w as f64 * 0.45;
 
     let left = x.round() as i32;
-    let right = (x + b.w).round() as i32;
+    // Width from the building itself, so it (and its window grid) doesn't
+    // gain or lose a column as it scrolls across pixel boundaries.
+    let right = left + b.w.round() as i32;
     let top = (ground - b.h).round() as i32;
     let bottom = ground.round() as i32;
 
@@ -658,27 +685,18 @@ fn paint_building_layer(pix: &mut Pix, w: usize, ph: usize, b: &Building, camera
         }
     }
 
-    // Windows.
-    let win_step_x = if b.depth < 0.5 { 5 } else { 4 };
-    let win_step_y = if b.depth < 0.5 { 6 } else { 5 };
+    // Windows: a grid counted from the building's own corner, so each
+    // window keeps its lit state as the building scrolls.
+    let (win_step_x, win_step_y) = Building::window_step(b.depth);
 
-    for py in (top + 4..bottom - 2).step_by(win_step_y) {
-        for px in (left + 2..right - 1).step_by(win_step_x) {
+    for (row, py) in (top + 4..bottom - 2).step_by(win_step_y).enumerate() {
+        for (col, px) in (left + 2..right - 1).step_by(win_step_x).enumerate() {
             if !in_bounds(w, ph, px, py) {
                 continue;
             }
 
-            let flicker = hash01(b.seed + px as f64 * 3.1 + py as f64 * 8.7 + (time * 0.25).floor());
-            let lit = flicker > if b.depth < 0.5 { 0.48 } else { 0.38 };
-
-            if lit {
-                let mut wc = b.window_color;
-                wc = match mode {
-                    ColorMode::Matrix => blend(wc, (20, 255, 80), 0.45),
-                    ColorMode::Ocean => blend(wc, (90, 205, 255), 0.25),
-                    ColorMode::Sunset => blend(wc, (255, 150, 75), 0.22),
-                    ColorMode::Rainbow => wc,
-                };
+            if b.window_lit(col, row) {
+                let wc = b.window_color;
 
                 let alpha = if b.depth < 0.5 { 0.40 } else { 0.72 };
                 paint_rect(pix, w, ph, px as f64, py as f64, 1.7, 1.7, wc, alpha);
@@ -688,12 +706,12 @@ fn paint_building_layer(pix: &mut Pix, w: usize, ph: usize, b: &Building, camera
 
     if b.depth >= 0.5 {
         if let Some(sign) = b.sign {
-            paint_sign(pix, w, ph, left, top, right - left, sign, mode, time + b.seed);
+            paint_sign(pix, w, ph, left, top, right - left, sign, time + b.seed);
         }
     }
 }
 
-fn paint_sign(pix: &mut Pix, w: usize, ph: usize, left: i32, top: i32, bw: i32, sign: SignKind, mode: ColorMode, time: f64) {
+fn paint_sign(pix: &mut Pix, w: usize, ph: usize, left: i32, top: i32, bw: i32, sign: SignKind, time: f64) {
     let sx = left + bw / 2 - 4;
     let sy = top + 7;
 
@@ -710,12 +728,7 @@ fn paint_sign(pix: &mut Pix, w: usize, ph: usize, left: i32, top: i32, bw: i32, 
         SignKind::Tech => (90, 245, 190),
     };
 
-    let col = match mode {
-        ColorMode::Matrix => blend(base, (60, 255, 100), 0.35),
-        ColorMode::Ocean => blend(base, (80, 180, 255), 0.25),
-        ColorMode::Sunset => blend(base, (255, 110, 55), 0.18),
-        ColorMode::Rainbow => base,
-    };
+    let col = base;
 
     let pulse = ((time * 4.0).sin() + 1.0) * 0.5;
     paint_rect(pix, w, ph, sx as f64, sy as f64, 8.0, 3.0, (10, 8, 14), 0.72);
@@ -723,12 +736,9 @@ fn paint_sign(pix: &mut Pix, w: usize, ph: usize, left: i32, top: i32, bw: i32, 
     paint_soft_circle(pix, w, ph, sx as f64 + 4.0, sy as f64 + 1.5, 7.0, col, 0.045 + pulse * 0.03);
 }
 
-fn paint_elevated_tracks(pix: &mut Pix, w: usize, ph: usize, time: f64, camera: f64, mode: ColorMode) {
+fn paint_elevated_tracks(pix: &mut Pix, w: usize, ph: usize, time: f64, camera: f64) {
     let y = ph as f64 * 0.56;
-    let rail_col = match mode {
-        ColorMode::Matrix => (20, 90, 50),
-        _ => (44, 44, 52),
-    };
+    let rail_col = (44, 44, 52);
 
     for x in 0..w {
         paint_rect(pix, w, ph, x as f64, y, 1.0, 2.0, rail_col, 0.78);
@@ -741,12 +751,7 @@ fn paint_elevated_tracks(pix: &mut Pix, w: usize, ph: usize, time: f64, camera: 
 
     // Occasional train blur.
     let train_x = ((time * 25.0 - camera * 0.1) % (w as f64 + 90.0)) - 90.0;
-    let train_col = match mode {
-        ColorMode::Matrix => (30, 155, 75),
-        ColorMode::Ocean => (45, 115, 155),
-        ColorMode::Sunset => (150, 65, 45),
-        ColorMode::Rainbow => (100, 60, 145),
-    };
+    let train_col = (100, 60, 145);
 
     if train_x > -85.0 && train_x < w as f64 + 10.0 {
         paint_rect(pix, w, ph, train_x, y - 8.0, 62.0, 7.0, train_col, 0.55);
@@ -756,16 +761,11 @@ fn paint_elevated_tracks(pix: &mut Pix, w: usize, ph: usize, time: f64, camera: 
     }
 }
 
-fn paint_sidewalk(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64, rain: bool) {
+fn paint_sidewalk(pix: &mut Pix, w: usize, ph: usize, time: f64, rain: bool) {
     let top = (ph as f64 * 0.70) as usize;
     let bottom = (ph as f64 * 0.78) as usize;
 
-    let base = match mode {
-        ColorMode::Matrix => (18, 28, 22),
-        ColorMode::Ocean => (42, 52, 60),
-        ColorMode::Sunset => (72, 48, 42),
-        ColorMode::Rainbow => (50, 42, 62),
-    };
+    let base = (50, 42, 62);
 
     for y in top..bottom.min(ph) {
         for x in 0..w {
@@ -783,14 +783,9 @@ fn paint_sidewalk(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64
     paint_rect(pix, w, ph, 0.0, bottom as f64 - 1.0, w as f64, 2.0, (105, 95, 85), 0.58);
 }
 
-fn paint_road(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64, rain: bool) {
+fn paint_road(pix: &mut Pix, w: usize, ph: usize, time: f64, rain: bool) {
     let top = (ph as f64 * 0.78) as usize;
-    let base = match mode {
-        ColorMode::Matrix => (5, 16, 12),
-        ColorMode::Ocean => (18, 28, 38),
-        ColorMode::Sunset => (35, 24, 27),
-        ColorMode::Rainbow => (24, 22, 35),
-    };
+    let base = (24, 22, 35);
 
     for y in top..ph {
         let depth = (y - top) as f64 / (ph - top).max(1) as f64;
@@ -887,16 +882,11 @@ fn paint_pedestrian(pix: &mut Pix, w: usize, ph: usize, p: &Pedestrian, _time: f
     set_blend(pix, w, ph, x + 1, y - leg, (25, 25, 28), 0.8);
 }
 
-fn paint_foreground_poles(pix: &mut Pix, w: usize, ph: usize, camera: f64, time: f64, mode: ColorMode) {
+fn paint_foreground_poles(pix: &mut Pix, w: usize, ph: usize, camera: f64, time: f64) {
     let spacing = 26.0;
     let base_y = ph as f64 * 0.72;
     let col = (34, 32, 36);
-    let lamp_col = match mode {
-        ColorMode::Matrix => (90, 255, 120),
-        ColorMode::Ocean => (150, 220, 255),
-        ColorMode::Sunset => (255, 170, 90),
-        ColorMode::Rainbow => (255, 120, 210),
-    };
+    let lamp_col = (255, 120, 210);
 
     for i in 0..((w as f64 / spacing) as i32 + 4) {
         let x = ((i as f64 * spacing - camera * 1.4) % (w as f64 + spacing)) - spacing;
@@ -958,7 +948,6 @@ fn paint_vignette(pix: &mut Pix, w: usize, ph: usize) {
 fn in_bounds(w: usize, ph: usize, x: i32, y: i32) -> bool {
     x >= 0 && y >= 0 && x < w as i32 && y < ph as i32
 }
-
 
 fn set_blend(pix: &mut Pix, w: usize, ph: usize, x: i32, y: i32, col: Rgb, alpha: f64) {
     if in_bounds(w, ph, x, y) {
@@ -1058,31 +1047,7 @@ fn darken(c: Rgb, f: f64) -> Rgb {
     )
 }
 
-fn hash01(n: f64) -> f64 {
-    (n.sin() * 43758.5453123).fract().abs()
-}
-
-fn street_theme_tint(color_provider: &ColorProvider, base: Rgb, t: f64, x: i32, y: i32) -> Rgb {
-    // Unlike some modes, this one does use the selected theme as art direction,
-    // but it is not a full rainbow overlay. It grades the scene like a filter.
-    match color_provider.mode {
-        ColorMode::Rainbow => {
-            let neon = ((t * 0.7 + (x + y) as f64 * 0.025).sin() + 1.0) * 0.5;
-            blend(base, (210, 80, 255), 0.045 + neon * 0.045)
-        }
-        ColorMode::Ocean => {
-            blend(base, (50, 135, 180), 0.16)
-        }
-        ColorMode::Sunset => {
-            blend(base, (255, 120, 70), 0.17)
-        }
-        ColorMode::Matrix => {
-            blend(base, (30, 210, 85), 0.22)
-        }
-    }
-}
-
-fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_abs: f64) -> String {
+fn half_blocks(pix: &Pix, w: usize, h: usize) -> String {
     let mut out = String::with_capacity(w * h * 24);
 
     let mut last_fg: Option<Rgb> = None;
@@ -1096,8 +1061,8 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
             let base_fg = pix[upper][x];
             let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
 
-            let fg = street_theme_tint(color_provider, base_fg, t_abs, x as i32, upper as i32);
-            let bg = street_theme_tint(color_provider, base_bg, t_abs, x as i32, lower as i32);
+            let fg = base_fg;
+            let bg = base_bg;
 
             if Some(fg) != last_fg {
                 out.push_str(&rgb(fg.0, fg.1, fg.2));

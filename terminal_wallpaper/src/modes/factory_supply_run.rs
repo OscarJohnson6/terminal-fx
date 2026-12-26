@@ -31,7 +31,7 @@
 //   pub mod factory_supply_run;
 
 use crate::ansi::{bg_rgb, rgb, RESET};
-use crate::color::{ColorMode, ColorProvider};
+use crate::color::ColorProvider;
 use crate::mode_base::Mode;
 use rand::RngExt;
 use std::f64::consts::TAU;
@@ -62,6 +62,8 @@ struct Bot {
     speed: f64,
     color: Rgb,
     phase: f64,
+    /// Stopped in front of an active trap (shown with a "!" above it).
+    waiting: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -106,7 +108,6 @@ struct Particle {
 
 pub struct FactorySupplyRunMode {
     speed: f64,
-    color_provider: ColorProvider,
 
     time: f64,
     bots: Vec<Bot>,
@@ -127,10 +128,9 @@ pub struct FactorySupplyRunMode {
 }
 
 impl FactorySupplyRunMode {
-    pub fn new(speed: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color_provider: ColorProvider) -> Self {
         Self {
             speed,
-            color_provider,
             time: 0.0,
             bots: Vec::new(),
             hazards: Vec::new(),
@@ -214,17 +214,12 @@ impl FactorySupplyRunMode {
         let ph = height.max(1) as f64 * 2.0;
         let base = base_pos(width, height);
 
-        let bot_color = match self.color_provider.mode {
-            ColorMode::Matrix => (80, 255, 120),
-            ColorMode::Ocean => (105, 210, 245),
-            ColorMode::Sunset => (255, 170, 85),
-            ColorMode::Rainbow => match rng.random_range(0..5) {
-                0 => (255, 95, 125),
-                1 => (95, 210, 255),
-                2 => (255, 215, 95),
-                3 => (150, 255, 130),
-                _ => (220, 130, 255),
-            },
+        let bot_color = match rng.random_range(0..5) {
+            0 => (255, 95, 125),
+            1 => (95, 210, 255),
+            2 => (255, 215, 95),
+            3 => (150, 255, 130),
+            _ => (220, 130, 255),
         };
 
         self.bots.push(Bot {
@@ -238,6 +233,7 @@ impl FactorySupplyRunMode {
             speed: rng.random_range(15.0..28.0),
             color: bot_color,
             phase: rng.random_range(0.0..TAU),
+            waiting: false,
         });
     }
 
@@ -278,17 +274,6 @@ impl FactorySupplyRunMode {
         }
     }
 
-    fn danger_near(&self, x: f64) -> f64 {
-        let mut danger: f64 = 0.0;
-
-        for h in &self.hazards {
-            let active = self.hazard_active(*h);
-            let d = ((x - h.x).abs() / (h.w + 7.0)).clamp(0.0, 1.0);
-            danger = danger.max(active * (1.0 - d));
-        }
-
-        danger
-    }
 
     fn spawn_particle(&mut self, kind: ParticleKind, x: f64, y: f64) {
         let mut rng = rand::rng();
@@ -411,15 +396,30 @@ fn hazard_active_at(time: f64, h: Hazard) -> f64 {
     }
 }
 
-fn danger_near_from_hazards(active_hazards: &[(Hazard, f64)], x: f64) -> f64 {
-    let mut danger: f64 = 0.0;
-
-    for (h, active) in active_hazards {
-        let d = ((x - h.x).abs() / (h.w + 7.0)).clamp(0.0, 1.0);
-        danger = danger.max(*active * (1.0 - d));
+/// Half-width of the part of a trap that hurts, matching what
+/// `paint_hazard` draws (so touching the drawing means getting hit).
+fn hit_half_width(h: &Hazard) -> f64 {
+    match h.kind {
+        HazardKind::Press => h.w * 0.65,
+        HazardKind::SteamJet => 6.0,
+        HazardKind::Magnet => h.w * 0.95,
+        HazardKind::SawGate => 7.0,
     }
+}
 
-    danger
+/// Gap a cautious bot leaves between itself and an active trap's edge.
+const WAIT_GAP: f64 = 3.0;
+
+/// Should a bot at `x` heading in `dir` stop for an active trap ahead?
+/// Only cautious bots wait (courage below how active the trap is); brave
+/// ones walk on and take their chances. A bot already inside a trap keeps
+/// going rather than freezing in it.
+fn waits_for_trap(active_hazards: &[(Hazard, f64)], x: f64, dir: f64, courage: f64) -> bool {
+    active_hazards.iter().any(|(h, active)| {
+        let edge = hit_half_width(h);
+        let ahead = (h.x - x) * dir; // distance to the trap centre along the walk
+        *active > 0.35 && ahead > edge && ahead < edge + WAIT_GAP + 1.0 && courage < *active * 0.9
+    })
 }
 
 
@@ -506,6 +506,7 @@ impl Mode for FactorySupplyRunMode {
                     continue;
                 }
 
+                bot.waiting = false;
                 let target_x = match bot.state {
                     BotState::SpawnWait => base.0,
                     BotState::ToParts => parts.0,
@@ -525,12 +526,9 @@ impl Mode for FactorySupplyRunMode {
                         };
                     }
                     BotState::ToParts => {
-                        let danger = danger_near_from_hazards(&active_hazards, bot.x);
-                        if danger > 0.55 && bot.courage < danger + 0.12 {
-                            bot.vx *= 0.25;
-                        } else {
-                            bot.vx = (target_x - bot.x).signum() * bot.speed;
-                        }
+                        let dir = (target_x - bot.x).signum();
+                        bot.waiting = waits_for_trap(&active_hazards, bot.x, dir, bot.courage);
+                        bot.vx = if bot.waiting { 0.0 } else { dir * bot.speed };
 
                         bot.x += bot.vx * dt;
                         bot.y = belt - 3.0 + (bot.phase).sin() * 0.6;
@@ -549,12 +547,10 @@ impl Mode for FactorySupplyRunMode {
                         }
                     }
                     BotState::ToAssembler => {
-                        let danger = danger_near_from_hazards(&active_hazards, bot.x);
-                        if danger > 0.45 && bot.courage < danger {
-                            bot.vx *= 0.22;
-                        } else {
-                            bot.vx = (target_x - bot.x).signum() * bot.speed * if bot.carrying { 0.88 } else { 1.0 };
-                        }
+                        let dir = (target_x - bot.x).signum();
+                        bot.waiting = waits_for_trap(&active_hazards, bot.x, dir, bot.courage);
+                        let load = if bot.carrying { 0.88 } else { 1.0 };
+                        bot.vx = if bot.waiting { 0.0 } else { dir * bot.speed * load };
 
                         bot.x += bot.vx * dt;
                         bot.y = belt - 3.0 + (bot.phase).sin() * 0.6;
@@ -575,12 +571,9 @@ impl Mode for FactorySupplyRunMode {
                         bot.state = BotState::Returning;
                     }
                     BotState::Returning => {
-                        let danger = danger_near_from_hazards(&active_hazards, bot.x);
-                        if danger > 0.65 && bot.courage < danger {
-                            bot.vx *= 0.35;
-                        } else {
-                            bot.vx = (base.0 - bot.x).signum() * bot.speed * 1.05;
-                        }
+                        let dir = (base.0 - bot.x).signum();
+                        bot.waiting = waits_for_trap(&active_hazards, bot.x, dir, bot.courage);
+                        bot.vx = if bot.waiting { 0.0 } else { dir * bot.speed * 1.05 };
 
                         bot.x += bot.vx * dt;
                         bot.y = belt - 3.0 + (bot.phase).sin() * 0.6;
@@ -613,11 +606,12 @@ impl Mode for FactorySupplyRunMode {
 
                     let dx = (bot.x - h.x).abs();
                     let dy = (bot.y - (h.y + h.h * 0.45)).abs();
-                    let hit_box = match h.kind {
-                        HazardKind::Press => dx < h.w * 0.45 && dy < h.h * 0.30,
-                        HazardKind::SteamJet => dx < h.w * 0.35 && dy < h.h * 0.55,
-                        HazardKind::Magnet => dx < h.w * 0.95 && dy < h.h * 0.85 && bot.carrying,
-                        HazardKind::SawGate => dx < h.w * 0.35 && dy < h.h * 0.35,
+                    let in_reach = dx < hit_half_width(h);
+                    let hit_box = in_reach && match h.kind {
+                        HazardKind::Press => dy < h.h * 0.30,
+                        HazardKind::SteamJet => dy < h.h * 0.55,
+                        HazardKind::Magnet => dy < h.h * 0.85 && bot.carrying,
+                        HazardKind::SawGate => dy < h.h * 0.35,
                     };
 
                     if hit_box {
@@ -692,16 +686,16 @@ impl Mode for FactorySupplyRunMode {
         }
     }
 
-    fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
+    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
         let ph = h * 2;
 
         let mut pix: Pix = vec![vec![(0, 0, 0); w]; ph];
 
-        paint_background(&mut pix, w, ph, self.color_provider.mode, self.time, self.siren_timer);
-        paint_back_machinery(&mut pix, w, ph, self.time, self.factory_level, self.color_provider.mode);
-        paint_conveyors(&mut pix, w, ph, self.time, self.color_provider.mode);
+        paint_background(&mut pix, w, ph, self.time, self.siren_timer);
+        paint_back_machinery(&mut pix, w, ph, self.time, self.factory_level);
+        paint_conveyors(&mut pix, w, ph, self.time);
 
         let base = base_pos(width, height);
         let parts = parts_pos(width, height);
@@ -712,7 +706,7 @@ impl Mode for FactorySupplyRunMode {
         paint_assembler(&mut pix, w, ph, assembler, self.time, self.products_built, self.factory_level);
 
         for hzd in &self.hazards {
-            paint_hazard(&mut pix, w, ph, *hzd, self.hazard_active(*hzd), self.time, self.color_provider.mode);
+            paint_hazard(&mut pix, w, ph, *hzd, self.hazard_active(*hzd), self.time);
         }
 
         for bot in &self.bots {
@@ -727,7 +721,27 @@ impl Mode for FactorySupplyRunMode {
         paint_hud_lights(&mut pix, w, ph, self.delivered, self.lost, self.factory_level, self.time);
         paint_vignette(&mut pix, w, ph);
 
-        half_blocks(&pix, w, h, &self.color_provider, t_abs)
+        // Status marks drawn as text above bots: "?" stunned, "!" waiting
+        // for a trap.
+        let marks: Vec<Mark> = self
+            .bots
+            .iter()
+            .filter_map(|bot| {
+                let (ch, color) = if matches!(bot.state, BotState::Stunned) {
+                    ('?', (255, 225, 90))
+                } else if bot.waiting {
+                    ('!', (255, 150, 70))
+                } else {
+                    return None;
+                };
+                let head = bot.y - if bot.carrying { 6.5 } else { 4.0 };
+                let (col, row) = (bot.x.round(), (head / 2.0).floor() - 1.0);
+                (col >= 0.0 && row >= 0.0 && (col as usize) < w && (row as usize) < h)
+                    .then(|| Mark { col: col as usize, row: row as usize, ch, color })
+            })
+            .collect();
+
+        half_blocks(&pix, w, h, &marks)
     }
 }
 
@@ -754,13 +768,8 @@ fn assembler_pos(width: u16, height: u16) -> (f64, f64) {
 
 // ── Paint scene ───────────────────────────────────────────────────────────────
 
-fn paint_background(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f64, siren: f64) {
-    let (top, bottom) = match mode {
-        ColorMode::Ocean => ((8, 18, 30), (22, 54, 70)),
-        ColorMode::Sunset => ((40, 18, 22), (86, 48, 30)),
-        ColorMode::Matrix => ((0, 12, 7), (8, 36, 18)),
-        ColorMode::Rainbow => ((15, 14, 28), (45, 36, 60)),
-    };
+fn paint_background(pix: &mut Pix, w: usize, ph: usize, time: f64, siren: f64) {
+    let (top, bottom) = ((15, 14, 28), (45, 36, 60));
 
     for y in 0..ph {
         let yf = y as f64 / ph.max(1) as f64;
@@ -788,11 +797,8 @@ fn paint_background(pix: &mut Pix, w: usize, ph: usize, mode: ColorMode, time: f
     }
 }
 
-fn paint_back_machinery(pix: &mut Pix, w: usize, ph: usize, time: f64, level: u32, mode: ColorMode) {
-    let pipe_col = match mode {
-        ColorMode::Matrix => (22, 88, 42),
-        _ => (62, 62, 68),
-    };
+fn paint_back_machinery(pix: &mut Pix, w: usize, ph: usize, time: f64, level: u32) {
+    let pipe_col = (62, 62, 68);
 
     for i in 0..6 {
         let y = ph as f64 * (0.16 + i as f64 * 0.07);
@@ -813,14 +819,9 @@ fn paint_back_machinery(pix: &mut Pix, w: usize, ph: usize, time: f64, level: u3
     }
 }
 
-fn paint_conveyors(pix: &mut Pix, w: usize, ph: usize, time: f64, mode: ColorMode) {
+fn paint_conveyors(pix: &mut Pix, w: usize, ph: usize, time: f64) {
     let y = belt_y(ph as f64);
-    let belt_col = match mode {
-        ColorMode::Matrix => (12, 48, 28),
-        ColorMode::Ocean => (34, 50, 62),
-        ColorMode::Sunset => (58, 42, 36),
-        ColorMode::Rainbow => (42, 38, 52),
-    };
+    let belt_col = (42, 38, 52);
 
     paint_rect(pix, w, ph, 0.0, y, w as f64, 9.0, belt_col, 0.90);
     paint_rect(pix, w, ph, 0.0, y, w as f64, 2.0, (115, 112, 105), 0.60);
@@ -885,13 +886,8 @@ fn paint_assembler(pix: &mut Pix, w: usize, ph: usize, pos: (f64, f64), time: f6
     }
 }
 
-fn paint_hazard(pix: &mut Pix, w: usize, ph: usize, h: Hazard, active: f64, time: f64, mode: ColorMode) {
-    let warning = match mode {
-        ColorMode::Matrix => (80, 255, 120),
-        ColorMode::Ocean => (90, 210, 255),
-        ColorMode::Sunset => (255, 150, 60),
-        ColorMode::Rainbow => (255, 95, 150),
-    };
+fn paint_hazard(pix: &mut Pix, w: usize, ph: usize, h: Hazard, active: f64, time: f64) {
+    let warning = (255, 95, 150);
 
     match h.kind {
         HazardKind::Press => {
@@ -1151,19 +1147,15 @@ fn darken(c: Rgb, f: f64) -> Rgb {
     )
 }
 
-fn factory_theme_tint(color_provider: &ColorProvider, base: Rgb, t: f64, x: i32, y: i32) -> Rgb {
-    match color_provider.mode {
-        ColorMode::Rainbow => {
-            let pulse = ((t * 0.8 + (x + y) as f64 * 0.018).sin() + 1.0) * 0.5;
-            blend(base, (210, 100, 255), 0.04 + pulse * 0.035)
-        }
-        ColorMode::Ocean => blend(base, (45, 130, 170), 0.14),
-        ColorMode::Sunset => blend(base, (255, 120, 55), 0.14),
-        ColorMode::Matrix => blend(base, (35, 210, 85), 0.18),
-    }
+/// A text character drawn in one cell, over the pixel art.
+struct Mark {
+    col: usize,
+    row: usize,
+    ch: char,
+    color: Rgb,
 }
 
-fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_abs: f64) -> String {
+fn half_blocks(pix: &Pix, w: usize, h: usize, marks: &[Mark]) -> String {
     let mut out = String::with_capacity(w * h * 24);
 
     let mut last_fg: Option<Rgb> = None;
@@ -1177,8 +1169,16 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
             let base_fg = pix[upper][x];
             let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
 
-            let fg = factory_theme_tint(color_provider, base_fg, t_abs, x as i32, upper as i32);
-            let bg = factory_theme_tint(color_provider, base_bg, t_abs, x as i32, lower as i32);
+            let mut fg = base_fg;
+            let mut bg = base_bg;
+
+            // A mark replaces the half-block: its character on the cell's
+            // average colour.
+            let mark = marks.iter().find(|m| m.col == x && m.row == y);
+            if let Some(m) = mark {
+                bg = blend(fg, bg, 0.5);
+                fg = m.color;
+            }
 
             if Some(fg) != last_fg {
                 out.push_str(&rgb(fg.0, fg.1, fg.2));
@@ -1190,7 +1190,7 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
                 last_bg = Some(bg);
             }
 
-            out.push('▀');
+            out.push(mark.map_or('▀', |m| m.ch));
         }
 
         out.push_str(RESET);

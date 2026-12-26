@@ -21,14 +21,13 @@
 //   - motion trails
 //   - impact rings
 //   - sparks
-//   - subtle arena grid/floor shimmer
+//   - subtle floor shimmer
 
 use crate::ansi::{bg_rgb, rgb, RESET};
 use crate::color::ColorProvider;
-use crate::mode_base::Mode;
+use crate::mode_base::{Mode, Param};
 use rand::RngExt;
 use std::f64::consts::TAU;
-use crate::canvas::{PixelFrame, grid_into_frame};
 
 type Rgb = (u8, u8, u8);
 type Pix = Vec<Vec<Rgb>>;
@@ -87,7 +86,15 @@ pub struct BounceMode {
     max_speed: f64,
     target_ball_count: usize,
     time: f64,
+
+    // User settings (see `params`).
+    /// Fraction of vertical speed kept on a floor bounce (1.0 = same height).
+    floor_bounce: f64,
+    /// Kick balls back up when their floor bounces get too low.
+    magic_floor: bool,
 }
+
+const MAX_BALLS: usize = 20;
 
 impl BounceMode {
     pub fn new(speed_factor: f64, color_provider: ColorProvider) -> Self {
@@ -111,6 +118,9 @@ impl BounceMode {
             max_speed: 72.0 * speed_scale,
             target_ball_count: 7,
             time: 0.0,
+
+            floor_bounce: 1.0,
+            magic_floor: true,
         }
     }
 
@@ -125,7 +135,9 @@ impl BounceMode {
         let ph = height.max(10) as f64 * 2.0;
 
         let min_dim = w.min(ph);
-        let base_radius = (min_dim / 18.0).clamp(3.0, 7.0);
+        // Smaller balls when there are many, so they still have room.
+        let crowd = (7.0 / self.target_ball_count.max(1) as f64).sqrt().clamp(0.6, 1.25);
+        let base_radius = (min_dim / 18.0).clamp(3.0, 7.0) * crowd;
 
         let cx = w / 2.0;
         let cy = ph * 0.25;
@@ -138,8 +150,13 @@ impl BounceMode {
             let radius = rng.random_range(base_radius * 0.72..base_radius * 1.18);
             let mass = radius * radius;
 
-            let mut x = cx + ring_r * angle.cos();
-            let mut y = cy + ring_r * angle.sin();
+            let (mut x, mut y) = if self.target_ball_count <= 8 {
+                (cx + ring_r * angle.cos(), cy + ring_r * angle.sin())
+            } else {
+                // Too many for one ring: spread them along the top half.
+                let fx = (i as f64 + 0.5) / self.target_ball_count as f64;
+                (fx * w + rng.random_range(-2.0..2.0), rng.random_range(ph * 0.10..ph * 0.45))
+            };
 
             x = x.clamp(radius + 2.0, w - radius - 2.0);
             y = y.clamp(radius + 2.0, ph - radius - 4.0);
@@ -393,6 +410,8 @@ impl Mode for BounceMode {
         let max_speed = self.max_speed;
         let wall_energy_gain = self.wall_energy_gain;
         let friction = self.friction;
+        let floor_bounce = self.floor_bounce;
+        let magic_floor = self.magic_floor;
 
         for b in &mut self.balls {
             b.trail.insert(0, (b.x, b.y, 0.0));
@@ -414,22 +433,30 @@ impl Mode for BounceMode {
 
             let r = b.radius;
 
-            // Floor.
+            // Floor: keeps `floor_bounce` of the vertical speed. With the
+            // magic floor on, a ball whose bounce would be too low to see
+            // is kicked back up to a good height.
             if b.y >= floor - r {
                 b.y = floor - r;
-                let impact = Self::energetic_wall_bounce(
-                    min_speed,
-                    max_speed,
-                    wall_energy_gain,
-                    friction,
-                    b,
-                    0.0,
-                    -1.0,
-                    &mut rng,
-                );
+                let before = Self::speed_of(b.vx, b.vy);
+                let mut vy = -b.vy.abs() * floor_bounce;
+                b.vx = (b.vx + rng.random_range(-2.0..2.0)) * friction;
 
-                if impact > 10.0 {
-                    impacts.push((b.x, floor - r * 0.25, impact, (255, 190, 100)));
+                let arena = (floor - ceiling - 2.0 * r).max(1.0);
+                let bounce_height = vy * vy / (2.0 * base_gravity);
+                let mut magic = false;
+                if magic_floor && bounce_height < arena * 0.35 {
+                    let target = arena * rng.random_range(0.45..0.85);
+                    vy = -(2.0 * base_gravity * target).sqrt();
+                    magic = true;
+                }
+                b.vy = vy;
+                b.idle_time = 0.0;
+
+                if magic {
+                    impacts.push((b.x, floor - r * 0.25, 30.0, (190, 140, 255)));
+                } else if before > 10.0 {
+                    impacts.push((b.x, floor - r * 0.25, before, (255, 190, 100)));
                 }
             }
 
@@ -547,6 +574,29 @@ impl Mode for BounceMode {
         }
     }
 
+    fn params(&self) -> Vec<Param> {
+        vec![
+            Param::slider("floor_bounce", "Floor bounciness", 0.6, 1.1, 0.01, self.floor_bounce),
+            Param::toggle("magic_floor", "Magic floor (kick low bounces back up)", self.magic_floor),
+            Param::slider("balls", "Balls", 1.0, MAX_BALLS as f64, 1.0, self.target_ball_count as f64),
+        ]
+    }
+
+    fn set_param(&mut self, id: &str, value: f64) {
+        match id {
+            "floor_bounce" => self.floor_bounce = value.clamp(0.6, 1.1),
+            "magic_floor" => self.magic_floor = value >= 0.5,
+            "balls" => {
+                let n = (value.round() as usize).clamp(1, MAX_BALLS);
+                if n != self.target_ball_count {
+                    self.target_ball_count = n;
+                    self.balls.clear(); // respawned on the next update
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
@@ -592,12 +642,7 @@ fn paint_background(pix: &mut Pix, w: usize, ph: usize, time: f64) {
         col = blend(col, (25, 35, 70), pulse * 0.045);
 
         for x in 0..w {
-            let grid = (x % 8 == 0 || y % 8 == 0) && y > ph / 4;
-            pix[y][x] = if grid {
-                blend(col, (55, 65, 95), 0.12)
-            } else {
-                col
-            };
+            pix[y][x] = col;
         }
     }
 }
@@ -797,42 +842,5 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
 }
 
 impl BounceMode {
-    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
-        // Pass height/2 — Mode::update multiplies by 2 internally for ph = pixel height.
-        // With height/2, ph = canvas_height, so balls live in canvas pixel space.
-        <Self as crate::mode_base::Mode>::update(
-            self, dt, width as u16, (height / 2).max(1) as u16, t_abs,
-        );
-    }
  
-    pub fn canvas_render(&self, frame: &mut PixelFrame, _t_abs: f64) {
-        // BounceMode already has all paint_* helpers that write into a Pix buffer.
-        // Canvas render: build the same buffer at canvas dimensions, skip half_blocks().
-        let w  = frame.width  as usize;
-        let ph = frame.height as usize; // canvas_height = what balls bounce inside
- 
-        let mut pix: Pix = vec![vec![(0u8, 0u8, 0u8); w]; ph];
- 
-        paint_background(&mut pix, w, ph, self.time);
-        paint_floor(&mut pix, w, ph, self.time);
- 
-        for b in &self.balls {
-            let col = self.ball_color(b);
-            paint_trail(&mut pix, w, ph, b, col);
-        }
-        for ring in &self.rings {
-            paint_ring(&mut pix, w, ph, ring);
-        }
-        for b in &self.balls {
-            let col = self.ball_color(b);
-            paint_ball(&mut pix, w, ph, b, col, self.time);
-        }
-        for s in &self.sparks {
-            paint_spark(&mut pix, w, ph, s);
-        }
- 
-        // grid_into_frame: pix is already at canvas resolution (not 2× height),
-        // so two_rows = false and it copies directly without averaging rows.
-        grid_into_frame(&pix, frame);
-    }
 }

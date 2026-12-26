@@ -1,0 +1,184 @@
+# Mode testing notes
+
+For each mode, fill in what you can. Leave anything blank that you have no opinion on.
+
+- **Verdict**: keep / fix / remove
+- **Color**: which looks best: No tint, Rainbow, Ocean, Sunset, Matrix. Optionally how strong (light wash or full). Today's themes are not the final ramp versions, so treat this as a rough preference.
+- **Settings**: things you'd want a slider or toggle for (phase 3)
+- **Ideas**: bigger changes to how the mode behaves
+- **Size**: anything that breaks at 30 or 50 rows
+
+Lines starting with *Seen:* are what I noticed during the phase 2 pass.
+
+---
+
+### Aurora City — Futuristic skyline and aurora
+- Verdict: keep
+- Ideas: a lot of filters and things happening at once; calm it down. Other modes also do a city, but this one is worth keeping.
+
+### Beach Shore — ASCII shoreline scene
+- Verdict: fix
+- Ideas: pixel blocks instead of text, with depth shading in the water; random sand castles, boats passing, a bird diving for a fish.
+
+### Biome Colony — Alien terrarium ecosystem
+- Verdict: keep
+- Color: no tint (rainbow wash)
+
+### Bounce — Kinetic physics simulation
+*Seen: the net behind the balls is still there (phase 4 removes it).*
+- Verdict:
+- Color:
+- Settings: floor bounciness, magic floor (kick balls that stop bouncing), ball count
+- Ideas: balls lose momentum and sit on the floor (Python too): a tired ball disappears and comes back at high speed to stir up the others.
+- Size:
+
+### Castle Siege — Medieval battle with catapults
+- Verdict: fix (bigger job, take time)
+- Ideas: each projectile has an explosion radius (no single random pixel lost); different projectiles with different blast sizes; the castle repairs faster the more damaged it is, so it never falls.
+- Ideas: a Tower class that knows its size compared to the enemy (decides projectiles and repair speed), stones that fall instead of floating, and a target shape it rebuilds toward.
+
+### Crystal Vine — Shimmering vine and crystals
+- Verdict: keep
+- Color: no tint (rainbow wash)
+- Ideas: a dryad walks in from one side and plants a seed that grows the vine; later someone from the other side burns it, and the cycle repeats. Story setting: alternate version where a girl in a tower lets her hair down as the vine (fairy-tale style), he burns it, and she lets it down again later.
+
+### Faction Wars — Endless global domination cycle
+*Seen: factions blend together into one mass after a while.*
+- Verdict: fix (redesign)
+- Color:
+- Settings:
+- Ideas: engines firing, planes flying by to bomb an area, supply lines that can be cut
+- Size:
+
+### Fishtank — Bio-organic aquatic sim
+- Verdict: move to the Python wallpaper (suits text better than pixel art)
+
+### Landscape — Atmospheric day/night scene
+*Seen: the rainbow theme puts a color wash over the whole scene.*
+- Verdict: fix (redesign)
+- Settings: season, time of day, foliage
+- Ideas: the grass looks like a river. Mountain or river view, with animals on paths: birds leaving a nest, squirrels climbing trees, a deer walking by and eating.
+
+### Matrix — Encrypted data stream
+- Verdict: keep, looks good
+- Settings: hide Pixel style (Square / Sine means nothing for text); give it its own settings
+
+### Metaballs — Lava-lamp organic blobs
+*Seen: cone-shaped highlight on each ball (phase 4 fixes it).*
+- Verdict:
+- Color:
+- Settings:
+- Ideas:
+- Size:
+
+### Neon Subway — Cyber tunnel with trains
+- Verdict: fix (redesign)
+- Ideas: liked, but a bit awkward with some random things in it. Open to ideas.
+
+### Plasma — Demo-scene sine plasma
+- Verdict: remove (phase 4)
+
+### Rain — Storm with lightning
+- Verdict: keep, looks good
+
+### Rebirth City — City destruction and regrowth
+*Seen: same rainbow wash as Landscape.*
+- Verdict: keep
+- Color: no tint (rainbow wash)
+
+### Stars — Hyperspace particle field
+*Seen: mostly empty black with a few small ships; little to look at.*
+- Verdict: keep, looks good
+
+### Sky Harbor — Floating islands with airships
+*Seen: same rainbow wash as Landscape.*
+- Verdict: fix
+- Color: no tint (rainbow wash)
+- Ideas: make it feel alive: chimneys with smoke on the floating homes; different kinds of airships (not all the same one) that come and visit.
+- Done: redesigned with cottages and chimney smoke, docks, five kinds of airships, a lighthouse and rope bridge, storms, and a day/night cycle.
+
+### Ship — Predictive BFS navigation
+- Verdict:
+- Color:
+- Settings:
+- Ideas:
+- Size:
+
+### Tidal Beach — removed
+- Merged into the Beach Shore redesign (it was an older pixel version of the same scene).
+
+### Train Journey — Scenic steam locomotive ride
+- Verdict: keep, extend
+- Ideas: stops at stations to pick up or drop off cars; planes or birds flying by.
+- Done: redesigned with a longer train, station stops (passengers, a porter, car swaps), farmland, forest, a mountain tunnel, a lake bridge and a town, plus birds, planes, balloons and a passing train.
+
+### Tree — Seed to sapling to full tree
+*Seen: nearly empty for the first several seconds while it grows.*
+- Verdict: keep, extend
+- Settings: season; how fast time passes
+- Ideas: the tree lives through many seasons (leaves change, fall, regrow).
+- Done: redesigned as one tree living about 10 years, with seasons, wind, falling leaves, snow and animals. Leaf shapes and colours come from `leaf.rs`; a new tree type later needs a new `LeafKind` there.
+
+### Void Garden — Black-hole garden with blooms
+- Verdict: keep
+- Color: no tint (rainbow wash)
+
+### Volcano Islands — ASCII eruptions and lava
+- Verdict: fix (redesign)
+- Ideas: replace the text stream with a pixel ocean that has smooth flowing waves; volcanoes as solid, blocky, stable shapes (no shaking).
+
+### Warp — Hyperspace star tunnel
+- Verdict: keep
+- Settings: same treatment as Matrix
+- Ideas: white light-speed streaks like in the movies instead of dots.
+
+### Langton's Ants — Emergent Turing machine
+- Verdict: fix (bigger job)
+- Ideas: make more sense and have more depth. (The code is an ant colony, not Langton's ant.)
+
+### Boid Flock — Flocking birds with obstacles
+*Seen: dots are faint (phase 4 makes them more visible).*
+- Verdict:
+- Color:
+- Settings:
+- Ideas:
+- Size:
+
+### Reaction Diffusion — Chemical reaction simulation
+- Verdict: keep
+- Settings: how much it spreads; how many starting lines
+
+### Oven Meatballs — Oven cam with wheat-free foods
+- Verdict:
+- Color:
+- Settings: on/off toggle per food
+- Ideas:
+- Size:
+
+### Street Parallax — City street with parallax layers
+*Seen (code): every window re-rolls lit/unlit about every 4 seconds (`street_parallax.rs:671`), so the whole skyline flickers at once.*
+- Verdict: fix
+- Ideas: each building gets a fixed grid of windows sized from its width, stored with the building so it scrolls with it. About 65% start lit. Each window rarely flips on/off.
+
+### Factory Supply Run — Dynamic factory supply chain simulation
+*Seen (code): traps never kill. A bot near an active trap only slows down, and a brave bot walks straight through (`factory_supply_run.rs:528`).*
+- Verdict: fix
+- Settings: which traps appear
+- Ideas: an active trap kills or stops a bot that touches it; bots spawn from the side whose lights were lit and must cross the floor; new drop trap they jump over; make it clearer what the bots are doing.
+
+### Spirit Grove — Mystical grove with floating spirits
+*Seen: slow to fill in at the start.*
+- Verdict: keep
+
+### Lava Lamp — Classic lava lamp simulation
+- Verdict: keep
+
+### Potion Lab — Alchemy lab with bubbling potions
+- Verdict: keep
+- Ideas: looks like a faint haze over it; check whether it is the theme tint.
+
+---
+
+## General ideas (not tied to one mode)
+
+-

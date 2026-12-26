@@ -20,10 +20,9 @@
 
 use crate::ansi::{bg_rgb, rgb, RESET};
 use crate::color::ColorProvider;
-use crate::mode_base::Mode;
+use crate::mode_base::{Mode, Param};
 use rand::RngExt;
 use std::f64::consts::TAU;
-use crate::canvas::{PixelFrame, grid_into_frame};
 
 type Rgb = (u8, u8, u8);
 type Pix = Vec<Vec<Rgb>>;
@@ -48,6 +47,29 @@ enum FoodKind {
     Eggs,
     ChickenSkewers,
 }
+
+/// Every food, in menu order. Settings use the same order.
+const ALL_FOODS: [FoodKind; 8] = [
+    FoodKind::Meatballs,
+    FoodKind::Salmon,
+    FoodKind::SteakBites,
+    FoodKind::Potatoes,
+    FoodKind::Peppers,
+    FoodKind::Mushrooms,
+    FoodKind::Eggs,
+    FoodKind::ChickenSkewers,
+];
+/// Setting id and label for each food in `ALL_FOODS`.
+const FOOD_PARAMS: [(&str, &str); 8] = [
+    ("food_meatballs", "Meatballs"),
+    ("food_salmon", "Salmon"),
+    ("food_steak", "Steak bites"),
+    ("food_potatoes", "Potatoes"),
+    ("food_peppers", "Peppers"),
+    ("food_mushrooms", "Mushrooms"),
+    ("food_eggs", "Eggs"),
+    ("food_chicken", "Chicken skewers"),
+];
 
 impl FoodKind {
     fn name(self) -> &'static str {
@@ -108,7 +130,6 @@ enum ParticleKind {
 
 pub struct OvenMeatballsMode {
     speed: f64,
-    color_provider: ColorProvider,
     time: f64,
     stage_time: f64,
     stage: Stage,
@@ -120,13 +141,14 @@ pub struct OvenMeatballsMode {
     batch_crisp: f64,
     batch_burned: bool,
     last_dims: Option<(u16, u16)>,
+    /// Which foods can be picked for the next batch (same order as ALL_FOODS).
+    foods_on: [bool; 8],
 }
 
 impl OvenMeatballsMode {
-    pub fn new(speed: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color_provider: ColorProvider) -> Self {
         Self {
             speed,
-            color_provider,
             time: 0.0,
             stage_time: 0.0,
             stage: Stage::DoorOpeningIn,
@@ -138,22 +160,22 @@ impl OvenMeatballsMode {
             batch_crisp: 1.0,
             batch_burned: false,
             last_dims: None,
+            foods_on: [true; 8],
         }
     }
 
     fn reset_scene(&mut self, width: u16, height: u16) {
         let mut rng = rand::rng();
 
-        self.food = match rng.random_range(0..8) {
-            0 => FoodKind::Meatballs,
-            1 => FoodKind::Salmon,
-            2 => FoodKind::SteakBites,
-            3 => FoodKind::Potatoes,
-            4 => FoodKind::Peppers,
-            5 => FoodKind::Mushrooms,
-            6 => FoodKind::Eggs,
-            _ => FoodKind::ChickenSkewers,
-        };
+        // Pick from the foods switched on; if none are, use them all.
+        let allowed: Vec<FoodKind> = ALL_FOODS
+            .iter()
+            .zip(self.foods_on)
+            .filter(|(_, on)| *on)
+            .map(|(f, _)| *f)
+            .collect();
+        let pool: &[FoodKind] = if allowed.is_empty() { &ALL_FOODS } else { &allowed };
+        self.food = pool[rng.random_range(0..pool.len())];
 
         self.food_pieces.clear();
         self.particles.clear();
@@ -382,7 +404,21 @@ impl Mode for OvenMeatballsMode {
         }
     }
 
-    fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
+    fn params(&self) -> Vec<Param> {
+        FOOD_PARAMS
+            .iter()
+            .zip(self.foods_on)
+            .map(|((id, label), on)| Param::toggle(id, label, on).in_group("Foods"))
+            .collect()
+    }
+
+    fn set_param(&mut self, id: &str, value: f64) {
+        if let Some(i) = FOOD_PARAMS.iter().position(|(pid, _)| *pid == id) {
+            self.foods_on[i] = value >= 0.5;
+        }
+    }
+
+    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
         let ph = h * 2;
@@ -417,7 +453,7 @@ impl Mode for OvenMeatballsMode {
         paint_oven_door(&mut pix, w, ph, self.door_open, self.time);
         paint_label(&mut pix, w, ph, self.food.name(), self.stage, self.stage_time);
 
-        half_blocks(&pix, w, h, &self.color_provider, t_abs)
+        half_blocks(&pix, w, h)
     }
 }
 
@@ -840,30 +876,7 @@ fn darken(c: Rgb, f: f64) -> Rgb {
     )
 }
 
-
-fn oven_theme_tint(color_provider: &ColorProvider, base: Rgb, t: f64, x: i32, y: i32) -> Rgb {
-    // This mode has strong intentional art direction: warm oven light, food color,
-    // steam, and metal. A full rainbow tint makes it look like a disco filter.
-    // So themes are deliberately subtle here.
-    match color_provider.mode {
-        crate::color::ColorMode::Rainbow => {
-            let warmth = ((t * 0.8 + (x + y) as f64 * 0.025).sin() + 1.0) * 0.5;
-            blend(base, (255, 125, 55), 0.035 + warmth * 0.025)
-        }
-        crate::color::ColorMode::Ocean => {
-            blend(base, (60, 115, 125), 0.10)
-        }
-        crate::color::ColorMode::Sunset => {
-            blend(base, (255, 120, 45), 0.13)
-        }
-        crate::color::ColorMode::Matrix => {
-            blend(base, (45, 180, 70), 0.16)
-        }
-    }
-}
-
-
-fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_abs: f64) -> String {
+fn half_blocks(pix: &Pix, w: usize, h: usize) -> String {
     let mut out = String::with_capacity(w * h * 24);
 
     let mut last_fg: Option<Rgb> = None;
@@ -877,8 +890,8 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
             let base_fg = pix[upper][x];
             let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
 
-            let fg = oven_theme_tint(color_provider, base_fg, t_abs, x as i32, upper as i32);
-            let bg = oven_theme_tint(color_provider, base_bg, t_abs, x as i32, lower as i32);
+            let fg = base_fg;
+            let bg = base_bg;
 
             if Some(fg) != last_fg {
                 out.push_str(&rgb(fg.0, fg.1, fg.2));
@@ -906,39 +919,5 @@ fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_
 }
 
 impl OvenMeatballsMode {
-    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
-        <Self as crate::mode_base::Mode>::update(
-            self, dt, width as u16, (height / 2).max(1) as u16, t_abs,
-        );
-    }
  
-    pub fn canvas_render(&self, frame: &mut PixelFrame, _t_abs: f64) {
-        let w  = frame.width  as usize;
-        let ph = frame.height as usize;
- 
-        let mut pix: Pix = vec![vec![(0u8, 0u8, 0u8); w]; ph];
- 
-        paint_oven_background(&mut pix, w, ph, self.time);
-        paint_heating_elements(&mut pix, w, ph, self.time, self.stage);
-        paint_oven_rack(&mut pix, w, ph);
- 
-        let tray = tray_rect(w as f64, ph as f64, self.tray_x);
-        paint_tray(&mut pix, w, ph, tray, self.time);
- 
-        paint_food(
-            &mut pix, w, ph, tray,
-            self.food, &self.food_pieces,
-            self.stage, self.stage_time, self.time,
-            self.batch_crisp, self.batch_burned,
-        );
- 
-        for p in &self.particles {
-            paint_particle(&mut pix, w, ph, p);
-        }
- 
-        paint_oven_door(&mut pix, w, ph, self.door_open, self.time);
-        paint_label(&mut pix, w, ph, self.food.name(), self.stage, self.stage_time);
- 
-        grid_into_frame(&pix, frame);
-    }
 }

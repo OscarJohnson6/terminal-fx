@@ -31,10 +31,9 @@
 // ===================================================================
 
 use crate::ansi::RESET;
-use crate::color::{ColorProvider, ColorMode};
+use crate::color::ColorProvider;
 use crate::mode_base::Mode;
 use rand::RngExt;
-use crate::canvas::PixelFrame;
 
 type Rgb = (u8, u8, u8);
 
@@ -59,7 +58,6 @@ struct Boid { x: f64, y: f64, vx: f64, vy: f64 }
 
 pub struct BoidFlockMode {
     speed:  f64,
-    color:  ColorProvider,
     boids:  Vec<Boid>,
 
     /// Trail grid (pixel-resolution, same dims as the half-block canvas).
@@ -78,9 +76,9 @@ pub struct BoidFlockMode {
 }
 
 impl BoidFlockMode {
-    pub fn new(speed: f64, color: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color: ColorProvider) -> Self {
         Self {
-            speed, color,
+            speed,
             boids: Vec::new(),
             trail_bright: Vec::new(),
             trail_rgb: Vec::new(),
@@ -120,40 +118,21 @@ impl BoidFlockMode {
 
     /// Derive a colour for a boid with velocity (vx, vy).
     /// Maps heading angle to hue, then applies the ColorProvider tint.
-    fn boid_color(&self, vx: f64, vy: f64, t: f64, px: f64) -> Rgb {
+    fn boid_color(&self, vx: f64, vy: f64) -> Rgb {
         // Heading angle 0..2π → hue 0..1
         let angle = vy.atan2(vx).rem_euclid(std::f64::consts::TAU);
         let hue   = angle / std::f64::consts::TAU;
 
         // Hue → RGB (three-phase cosine)
-        let r = (0.5 + 0.5 * (hue * std::f64::consts::TAU                ).cos() * 255.0) as u8;
-        let g = (0.5 + 0.5 * (hue * std::f64::consts::TAU + 2.094        ).cos() * 255.0) as u8;
-        let b = (0.5 + 0.5 * (hue * std::f64::consts::TAU + 4.189        ).cos() * 255.0) as u8;
+        // (0.5 + 0.5·cos) is 0..1; scale the whole thing to 0..255.
+        let r = ((0.5 + 0.5 * (hue * std::f64::consts::TAU        ).cos()) * 255.0) as u8;
+        let g = ((0.5 + 0.5 * (hue * std::f64::consts::TAU + 2.094).cos()) * 255.0) as u8;
+        let b = ((0.5 + 0.5 * (hue * std::f64::consts::TAU + 4.189).cos()) * 255.0) as u8;
         let base: Rgb = (r, g, b);
 
         // Apply vibe tint
-        match self.color.mode {
-            ColorMode::Matrix => {
-                let luma = (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) / 1000;
-                (0, (luma as f64 * 1.2).min(255.0) as u8, 0)
-            }
-            ColorMode::Ocean  => {
-                let factor = ((t * self.color.speed + px * 0.05).sin() * 0.5 + 0.5) as f64;
-                lerp((0, 20, 100), (64, 224, 208), factor)
-            }
-            ColorMode::Sunset => {
-                let factor = ((t * self.color.speed + px * 0.05).sin() * 0.5 + 0.5) as f64;
-                lerp((100, 60, 40), (255, 120, 80), factor)
-            }
-            _ => base,
-        }
+        base
     }
-}
-
-fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let c = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t) as u8;
-    (c(a.0,b.0), c(a.1,b.1), c(a.2,b.2))
 }
 
 impl Mode for BoidFlockMode {
@@ -282,7 +261,7 @@ impl Mode for BoidFlockMode {
             if px < pw && py < ph {
                 let idx = py * pw + px;
                 bright[idx] = 1.0;
-                trgb[idx]   = self.boid_color(b.vx, b.vy, t_abs, b.x);
+                trgb[idx]   = self.boid_color(b.vx, b.vy);
             }
         }
 
@@ -348,55 +327,5 @@ impl Mode for BoidFlockMode {
 }
 
 impl BoidFlockMode {
-    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
-        <Self as crate::mode_base::Mode>::update(self, dt, width as u16, (height / 2).max(1) as u16, t_abs);
-    }
  
-    pub fn canvas_render(&self, frame: &mut PixelFrame, t_abs: f64) {
-        // BoidFlockMode already has trail_bright: Vec<f32> and trail_rgb: Vec<Rgb>
-        // at trail_w × trail_h resolution (which equals the pw × ph passed to update).
-        //
-        // For canvas mode, update() was called with canvas pixel dimensions,
-        // so trail_w == frame.width and trail_h == frame.height.
-        // We can write trail data directly to the frame — no scaling needed.
- 
-        let fw = frame.width  as usize;
-        let fh = frame.height as usize;
- 
-        // Background colour (same slow pulse as terminal render)
-        let bg_r = (5.0 + (t_abs * 0.06).sin() * 4.0) as u8;
-        let bg_g = (6.0 + (t_abs * 0.06).sin() * 3.0) as u8;
-        let bg_b = (18.0 + (t_abs * 0.06).sin() * 8.0) as u8;
-        frame.clear(bg_r, bg_g, bg_b);
- 
-        // Paint trail grid
-        // trail_bright and trail_rgb are indexed as [y * trail_w + x]
-        for gy in 0..self.trail_h.min(fh) {
-            for gx in 0..self.trail_w.min(fw) {
-                let i = gy * self.trail_w + gx;
-                let bright = self.trail_bright[i];
-                if bright < 0.02 { continue; }
- 
-                let b = bright.clamp(0.0, 1.0) as f64;
-                let (tr, tg, tb) = self.trail_rgb[i];
- 
-                // Blend trail colour over background
-                let r = (tr as f64 * b + bg_r as f64 * (1.0 - b)) as u8;
-                let g = (tg as f64 * b + bg_g as f64 * (1.0 - b)) as u8;
-                let bv = (tb as f64 * b + bg_b as f64 * (1.0 - b)) as u8;
- 
-                frame.put(gx as u32, gy as u32, r, g, bv);
-            }
-        }
- 
-        // Paint boids on top of trails
-        for boid in &self.boids {
-            let bx = boid.x as u32;
-            let by = boid.y as u32;
-            if bx < frame.width && by < frame.height {
-                let col = self.boid_color(boid.vx, boid.vy, t_abs, boid.x);
-                frame.put(bx, by, col.0, col.1, col.2);
-            }
-        }
-    }
 }

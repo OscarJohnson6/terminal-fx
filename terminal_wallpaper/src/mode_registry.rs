@@ -121,7 +121,7 @@ macro_rules! register_all {
                 "volcano_island"
                 | "volcano_islands"             => "volcano",
                 "subway"                        => "neon_subway",
-                "tidal"                         => "tidal_beach",
+                "tidal" | "tidal_beach"         => "beach_shore",
                 "factions" | "faction_war"      => "faction_wars",
                 "train"                         => "train_journey",
                 other => other,
@@ -160,13 +160,11 @@ mod descriptors {
         matrix::MatrixMode,
         metaballs::MetaballsMode,
         neon_subway::NeonSubwayMode,
-        plasma::PlasmaMode,
         rain::RainMode,
         rebirth_city::RebirthCityMode,
         shooting_stars::ShootingStarMode,
         sky_harbor::SkyHarborMode,
         space_ship::SpaceShipMode,
-        tidal_beach::TidalBeachMode,
         train_journey::TrainJourneyMode,
         tree::TreeMode,
         void_garden::VoidGardenMode,
@@ -195,7 +193,7 @@ mod descriptors {
     impl ModeDescriptor for BeachShoreMode {
         const ID:   &'static str = "beach_shore";
         const NAME: &'static str = "Beach Shore";
-        const DESC: &'static str = "ASCII shoreline scene";
+        const DESC: &'static str = "Waves, gulls, boats and sand castles";
         const FPS:  u32          = 60;
     }
     impl ModeDescriptor for BiomeColonyMode {
@@ -225,7 +223,7 @@ mod descriptors {
     impl ModeDescriptor for FactionWarsMode {
         const ID:   &'static str = "faction_wars";
         const NAME: &'static str = "Faction Wars";
-        const DESC: &'static str = "Endless global domination cycle";
+        const DESC: &'static str = "Tribes rise through the ages to rule the map";
         const FPS:  u32          = 50;
     }
     impl ModeDescriptor for FishTankMode {
@@ -258,12 +256,6 @@ mod descriptors {
         const DESC: &'static str = "Cyber tunnel with trains";
         const FPS:  u32          = 60;
     }
-    impl ModeDescriptor for PlasmaMode {
-        const ID:   &'static str = "plasma";
-        const NAME: &'static str = "Plasma";
-        const DESC: &'static str = "Demo-scene sine plasma";
-        const FPS:  u32          = 60;
-    }
     impl ModeDescriptor for RainMode {
         const ID:   &'static str = "rain";
         const NAME: &'static str = "Rain";
@@ -294,22 +286,16 @@ mod descriptors {
         const DESC: &'static str = "Predictive BFS navigation";
         const FPS:  u32          = 60;
     }
-    impl ModeDescriptor for TidalBeachMode {
-        const ID:   &'static str = "tidal_beach";
-        const NAME: &'static str = "Tidal Beach";
-        const DESC: &'static str = "Smooth beach with washing tide";
-        const FPS:  u32          = 50;
-    }
     impl ModeDescriptor for TrainJourneyMode {
         const ID:   &'static str = "train_journey";
         const NAME: &'static str = "Train Journey";
-        const DESC: &'static str = "Scenic steam locomotive ride";
+        const DESC: &'static str = "Steam train ride with station stops";
         const FPS:  u32          = 50;
     }
     impl ModeDescriptor for TreeMode {
         const ID:   &'static str = "tree";
         const NAME: &'static str = "Tree";
-        const DESC: &'static str = "Seed to sapling to full tree";
+        const DESC: &'static str = "One tree through the seasons, acorn to old age";
         const FPS:  u32          = 60;
     }
     impl ModeDescriptor for VoidGardenMode {
@@ -321,7 +307,7 @@ mod descriptors {
     impl ModeDescriptor for VolcanoIslandsMode {
         const ID:   &'static str = "volcano";
         const NAME: &'static str = "Volcano Islands";
-        const DESC: &'static str = "ASCII eruptions and lava";
+        const DESC: &'static str = "Island volcanoes erupting into the sea";
         const FPS:  u32          = 60;
     }
     impl ModeDescriptor for WarpMode {
@@ -404,13 +390,11 @@ register_all!(
     matrix::MatrixMode,
     metaballs::MetaballsMode,
     neon_subway::NeonSubwayMode,
-    plasma::PlasmaMode,
     rain::RainMode,
     rebirth_city::RebirthCityMode,
     shooting_stars::ShootingStarMode,
     sky_harbor::SkyHarborMode,
     space_ship::SpaceShipMode,
-    tidal_beach::TidalBeachMode,
     train_journey::TrainJourneyMode,
     tree::TreeMode,
     void_garden::VoidGardenMode,

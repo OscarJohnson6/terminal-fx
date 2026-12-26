@@ -59,10 +59,9 @@
 // ===================================================================
 
 use crate::ansi::RESET;
-use crate::color::{ColorProvider, ColorMode};
-use crate::mode_base::Mode;
+use crate::color::ColorProvider;
+use crate::mode_base::{Mode, Param};
 use rand::RngExt;
-use crate::canvas::PixelFrame;
 
 type Rgb = (u8, u8, u8);
 
@@ -93,11 +92,17 @@ const PRESETS: &[Preset] = &[
 ];
 const PRESET_DURATION: f64 = 42.0; // seconds per preset
 
+/// Options for the "Pattern" setting: 0 cycles through every preset,
+/// 1.. locks one preset (index + 1).
+const PATTERN_OPTIONS: &[&str] = &["Cycle", "Coral", "Stripes", "Maze", "Bubbles", "Worms"];
+/// Spread is capped because the explicit solver goes unstable above ~1.2.
+const SPREAD_RANGE: (f64, f64) = (0.5, 1.15);
+const SEED_RANGE: (f64, f64) = (2.0, 40.0);
+
 // ── Mode ──────────────────────────────────────────────────────────────────────
 
 pub struct ReactionDiffusionMode {
     speed: f64,
-    color: ColorProvider,
 
     grid_a: Vec<f32>, // concentration of A per cell
     grid_b: Vec<f32>, // concentration of B per cell
@@ -111,13 +116,21 @@ pub struct ReactionDiffusionMode {
     prev_b:       Vec<f32>,
 
     initialized: bool,
+
+    // User settings (see `params`).
+    /// 0 = cycle presets, n = lock preset n - 1.
+    pattern: usize,
+    /// Multiplies both diffusion rates.
+    spread: f32,
+    /// Number of starting seed zones.
+    seeds: usize,
 }
 
 impl ReactionDiffusionMode {
-    pub fn new(speed: f64, color: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color: ColorProvider) -> Self {
         let cells = SIM_W * SIM_H;
         Self {
-            speed, color,
+            speed,
             grid_a: vec![1.0; cells],
             grid_b: vec![0.0; cells],
             buf_a:  vec![0.0; cells],
@@ -128,6 +141,9 @@ impl ReactionDiffusionMode {
             prev_a: vec![1.0; cells],
             prev_b: vec![0.0; cells],
             initialized: false,
+            pattern: 0,
+            spread: 1.0,
+            seeds: 14,
         }
     }
 
@@ -139,7 +155,7 @@ impl ReactionDiffusionMode {
         self.grid_b = vec![0.0; cells];
 
         let mut rng = rand::rng();
-        let num_seeds = rng.random_range(8..20);
+        let num_seeds = self.seeds;
         for _ in 0..num_seeds {
             let cx = rng.random_range(4..SIM_W.saturating_sub(4));
             let cy = rng.random_range(4..SIM_H.saturating_sub(4));
@@ -162,6 +178,7 @@ impl ReactionDiffusionMode {
     /// Run one simulation step.
     fn step(&mut self) {
         let p = PRESETS[self.preset_idx];
+        let (da, db) = (DA * self.spread, DB * self.spread);
 
         for y in 0..SIM_H {
             for x in 0..SIM_W {
@@ -175,9 +192,9 @@ impl ReactionDiffusionMode {
                 let reaction = a * b * b;
 
                 self.buf_a[y * SIM_W + x] =
-                    (a + (DA * lap_a - reaction + p.f * (1.0 - a)) * DT).clamp(0.0, 1.0);
+                    (a + (da * lap_a - reaction + p.f * (1.0 - a)) * DT).clamp(0.0, 1.0);
                 self.buf_b[y * SIM_W + x] =
-                    (b + (DB * lap_b + reaction - (p.f + p.k) * b) * DT).clamp(0.0, 1.0);
+                    (b + (db * lap_b + reaction - (p.f + p.k) * b) * DT).clamp(0.0, 1.0);
             }
         }
         std::mem::swap(&mut self.grid_a, &mut self.buf_a);
@@ -187,26 +204,12 @@ impl ReactionDiffusionMode {
     /// Map a B concentration (0..1) to an RGB colour for the given ColorMode.
     fn b_to_rgb(&self, b: f32, t_abs: f64, x: usize, y: usize) -> Rgb {
         let v = b.clamp(0.0, 1.0) as f64;
-        match self.color.mode {
-            ColorMode::Matrix => {
-                let g = (v * 255.0) as u8;
-                (0, g, (g as f64 * 0.3) as u8)
-            }
-            ColorMode::Ocean => {
-                // Dark blue → bright teal
-                lerp((4, 12, 38), (40, 220, 200), v)
-            }
-            ColorMode::Sunset => {
-                // Deep crimson → bright orange
-                lerp((24, 4, 4), (255, 140, 40), v)
-            }
-            _ => {
-                // Rainbow: hue rotates with B value + slow time drift + position
-                let hue = (v * 0.75 + t_abs * 0.04
-                    + x as f64 * 0.001 + y as f64 * 0.0015)
-                    .rem_euclid(1.0);
-                hue_to_rgb(hue, v)
-            }
+        {
+            // Rainbow: hue rotates with B value + slow time drift + position
+            let hue = (v * 0.75 + t_abs * 0.04
+                + x as f64 * 0.001 + y as f64 * 0.0015)
+                .rem_euclid(1.0);
+            hue_to_rgb(hue, v)
         }
     }
 }
@@ -228,12 +231,6 @@ fn laplacian(grid: &[f32], x: usize, y: usize) -> f32 {
     -center
     + 0.20 * (at(ix+1,iy) + at(ix-1,iy) + at(ix,iy+1) + at(ix,iy-1))
     + 0.05 * (at(ix+1,iy+1) + at(ix+1,iy-1) + at(ix-1,iy+1) + at(ix-1,iy-1))
-}
-
-fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let c = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t) as u8;
-    (c(a.0,b.0), c(a.1,b.1), c(a.2,b.2))
 }
 
 /// HSV-style rainbow mapping: hue 0..1 → RGB, modulated by brightness v.
@@ -263,7 +260,7 @@ impl Mode for ReactionDiffusionMode {
         self.preset_timer += dt;
 
         // ── Preset cycling ────────────────────────────────────────────────────
-        if self.preset_timer >= PRESET_DURATION {
+        if self.pattern == 0 && self.preset_timer >= PRESET_DURATION {
             self.preset_timer = 0.0;
             // Snapshot current state for crossfade
             self.prev_a = self.grid_a.clone();
@@ -297,6 +294,38 @@ impl Mode for ReactionDiffusionMode {
         // ── Simulation steps ──────────────────────────────────────────────────
         let steps = (STEPS_PER_FRAME as f64 * self.speed.clamp(0.5, 2.0)) as usize;
         for _ in 0..steps.min(15) { self.step(); }
+    }
+
+    fn params(&self) -> Vec<Param> {
+        vec![
+            Param::choice("pattern", "Pattern", PATTERN_OPTIONS, self.pattern),
+            Param::slider("spread", "Spread", SPREAD_RANGE.0, SPREAD_RANGE.1, 0.05, self.spread as f64),
+            Param::slider("seeds", "Starting seeds", SEED_RANGE.0, SEED_RANGE.1, 1.0, self.seeds as f64),
+        ]
+    }
+
+    fn set_param(&mut self, id: &str, value: f64) {
+        match id {
+            "pattern" => {
+                let p = (value.round() as usize).min(PATTERN_OPTIONS.len() - 1);
+                if p != self.pattern {
+                    self.pattern = p;
+                    if p > 0 { self.preset_idx = p - 1; }
+                    self.preset_timer = 0.0;
+                    self.transition = 0.0;
+                    self.initialized = false; // re-seed so the new pattern grows fresh
+                }
+            }
+            "spread" => self.spread = value.clamp(SPREAD_RANGE.0, SPREAD_RANGE.1) as f32,
+            "seeds" => {
+                let n = value.round().clamp(SEED_RANGE.0, SEED_RANGE.1) as usize;
+                if n != self.seeds {
+                    self.seeds = n;
+                    self.initialized = false;
+                }
+            }
+            _ => {}
+        }
     }
 
     fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
@@ -357,35 +386,4 @@ impl Mode for ReactionDiffusionMode {
     }
 }
 
-impl ReactionDiffusionMode {
-    pub fn canvas_update(&mut self, dt: f64, width: u32, height: u32, t_abs: f64) {
-        <Self as crate::mode_base::Mode>::update(self, dt, width as u16, (height / 2).max(1) as u16, t_abs);
-    }
- 
-    pub fn canvas_render(&self, frame: &mut PixelFrame, t_abs: f64) {
-        // Reaction diffusion stores a flat grid_b: Vec<f32> at SIM_W × SIM_H.
-        // We scale it up to fill the canvas frame.
-        //
-        // This mode DOES NOT need build_pixel_grid — it writes directly to
-        // the frame because its internal data is already a flat float grid,
-        // not a Vec<Vec<Rgb>>.
- 
-        let fw = frame.width  as usize;
-        let fh = frame.height as usize;
- 
-        for fy in 0..fh {
-            for fx in 0..fw {
-                // Map canvas pixel → simulation cell
-                let gx = (fx * SIM_W / fw).min(SIM_W - 1);
-                let gy = (fy * SIM_H / fh).min(SIM_H - 1);
- 
-                let b_val = self.grid_b[gy * SIM_W + gx];
- 
-                // Reuse the same b_to_rgb() you already have in render()
-                let (r, g, b) = self.b_to_rgb(b_val, t_abs, gx, gy);
-                frame.put(fx as u32, fy as u32, r, g, b);
-            }
-        }
-    }
-}
  

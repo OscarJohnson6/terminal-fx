@@ -68,4 +68,56 @@ pub trait Mode {
     /// use interior mutability (`Cell`, `RefCell`) with clear
     /// documentation explaining why.
     fn render(&self, width: u16, height: u16, t_abs: f64) -> String;
+
+    /// Settings this mode offers, with their current values. Default: none.
+    fn params(&self) -> Vec<Param> { Vec::new() }
+
+    /// Change one setting. Unknown ids are ignored.
+    fn set_param(&mut self, _id: &str, _value: f64) {}
+}
+// ── Mode settings ───────────────────────────────────────────────────
+//
+// A mode can offer settings (sliders, toggles, choices) by overriding
+// `params` and `set_param` on the `Mode` trait. The web page builds its
+// "Mode settings" panel from `params()` automatically, so adding a
+// setting needs no page code. The engine keeps every value the user
+// changed and applies it again whenever the mode is rebuilt (speed
+// change, resize), so settings survive restarts.
+//
+// Values are always f64: toggles are 0.0 / 1.0, choices are the option
+// index.
+
+#[derive(Debug, Clone)]
+pub enum ParamKind {
+    Slider { min: f64, max: f64, step: f64 },
+    Toggle,
+    Choice { options: &'static [&'static str] },
+}
+
+#[derive(Debug, Clone)]
+pub struct Param {
+    /// Stable key passed back to `set_param`.
+    pub id: &'static str,
+    pub label: &'static str,
+    /// Optional heading to group related settings under.
+    pub group: &'static str,
+    pub kind: ParamKind,
+    /// Current value.
+    pub value: f64,
+}
+
+impl Param {
+    pub fn slider(id: &'static str, label: &'static str, min: f64, max: f64, step: f64, value: f64) -> Self {
+        Self { id, label, group: "", kind: ParamKind::Slider { min, max, step }, value }
+    }
+    pub fn toggle(id: &'static str, label: &'static str, on: bool) -> Self {
+        Self { id, label, group: "", kind: ParamKind::Toggle, value: if on { 1.0 } else { 0.0 } }
+    }
+    pub fn choice(id: &'static str, label: &'static str, options: &'static [&'static str], index: usize) -> Self {
+        Self { id, label, group: "", kind: ParamKind::Choice { options }, value: index as f64 }
+    }
+    pub fn in_group(mut self, group: &'static str) -> Self {
+        self.group = group;
+        self
+    }
 }
