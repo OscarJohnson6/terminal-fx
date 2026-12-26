@@ -33,7 +33,7 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Size:
 
 ### Castle Siege — Medieval battle with catapults
-- Verdict: fix (bigger job, take time)
+- Verdict: done (Tower rework: falling stones, catapults and cannons, changing shapes)
 - Ideas: each projectile has an explosion radius (no single random pixel lost); different projectiles with different blast sizes; the castle repairs faster the more damaged it is, so it never falls.
 - Ideas: a Tower class that knows its size compared to the enemy (decides projectiles and repair speed), stones that fall instead of floating, and a target shape it rebuilds toward.
 - Ideas: a cannon or catapult gets built on each tower for stronger or extra attacks; the other tower has to destroy it. Keep the flags that appear after a while.

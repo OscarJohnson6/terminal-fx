@@ -215,7 +215,7 @@ mod descriptors {
     impl ModeDescriptor for CastleSiegeMode {
         const ID:   &'static str = "castle";
         const NAME: &'static str = "Castle Siege";
-        const DESC: &'static str = "Medieval battle with catapults";
+        const DESC: &'static str = "Two towers build, break and rebuild under fire";
         const FPS:  u32          = 50;
     }
     impl ModeDescriptor for CrystalVineMode {
