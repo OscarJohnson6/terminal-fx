@@ -175,8 +175,10 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 ### Fire — Log fire, alone or in a fireplace
 - New (done). Flames and burning logs live in `src/fire.rs` so other modes can use them. Settings: view, fire size, burn speed, flame colour, wind.
 
+### Coral Reef — Reef life, a shark chase and a treasure hunt
+- New (done). All under water, painted in five layers: back, rocks, plants, fish, front sand. Schools of fish, seaweed, a crab, clam, seahorse and octopus are always there. Shark chase, whale, submarine, turtle, manta, jellyfish, eel and a rare fishing hook are events with random rests: at most 2 at once by default, and only one big one. Settings: time of day, fish, events at once, submarine.
+
 ### Planned new modes
-- Coral Reef: side view, schools of fish, shark, octopus, a small submarine and a shipwreck.
 - Castle Village: a still view over the whole town from above at an angle, people as small pixels. Try an optional close-up view.
 
 ### Spirit Grove — Mystical grove with floating spirits

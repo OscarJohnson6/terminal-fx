@@ -27,6 +27,7 @@ pub mod boid_flock;
 pub mod reaction_diffusion;
 pub mod oven_meatballs;
 pub mod street_parallax;
+pub mod coral_reef;
 pub mod factory_supply_run;
 pub mod fireside;
 pub mod spirit_grove;

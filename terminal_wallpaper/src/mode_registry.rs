@@ -131,6 +131,7 @@ macro_rules! register_all {
                 "factions" | "faction_war"      => "faction_wars",
                 "train"                         => "train_journey",
                 "fireplace" | "fireside"        => "fire",
+                "reef"                          => "coral_reef",
                 other => other,
             };
             MODES.iter().find(|e| e.id == key)
@@ -181,6 +182,7 @@ mod descriptors {
         reaction_diffusion::ReactionDiffusionMode,
         oven_meatballs::OvenMeatballsMode,
         street_parallax::StreetParallaxMode,
+        coral_reef::CoralReefMode,
         factory_supply_run::FactorySupplyRunMode,
         fireside::FiresideMode,
         spirit_grove::SpiritGroveMode,
@@ -350,6 +352,12 @@ mod descriptors {
         const DESC: &'static str = "City street with parallax layers";
         const FPS:  u32          = 60;
     }
+    impl ModeDescriptor for CoralReefMode {
+        const ID:   &'static str = "coral_reef";
+        const NAME: &'static str = "Coral Reef";
+        const DESC: &'static str = "Reef life, a shark chase and a treasure hunt";
+        const FPS:  u32          = 50;
+    }
     impl ModeDescriptor for FiresideMode {
         const ID:   &'static str = "fire";
         const NAME: &'static str = "Fire";
@@ -414,6 +422,7 @@ register_all!(
     reaction_diffusion::ReactionDiffusionMode,
     oven_meatballs::OvenMeatballsMode,
     street_parallax::StreetParallaxMode,
+    coral_reef::CoralReefMode,
     factory_supply_run::FactorySupplyRunMode,
     fireside::FiresideMode,
     spirit_grove::SpiritGroveMode,
