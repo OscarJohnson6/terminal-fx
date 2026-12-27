@@ -902,7 +902,11 @@ impl TrainJourneyMode {
 
     fn paint(&self) -> Canvas {
         let xc = self.w as f64 * 0.5;
-        let v = View { lt: light_at(cycle_phase(self.tod, self.day), 0.0), xc, focus: (self.front - self.screen).round() + xc };
+        // The train's place on screen is rounded once, here. Rounding it again
+        // after the scenery's scroll would make it flip between two pixels.
+        let slide = self.front - self.screen.round();
+        let v = View { lt: light_at(cycle_phase(self.tod, self.day), 0.0), xc, focus: slide.round() + xc };
+        let on_train = View { lt: light_at(cycle_phase(self.tod, self.day), 0.0), xc, focus: slide + xc };
         let mut c = Canvas::from_layer(&self.sky);
         pixel::paint_night_stars(&mut c, self.hz as i32, self.time, (v.lt.night - 0.35) / 0.65);
         pixel::paint_clouds(&mut c, &self.clouds, self.hz as i32, &v.lt.pal);
@@ -923,8 +927,8 @@ impl TrainJourneyMode {
             }
         }
         self.paint_track(&mut c, &v);
-        self.paint_train(&mut c, &v);
-        self.paint_smoke(&mut c, &v);
+        self.paint_train(&mut c, &on_train);
+        self.paint_smoke(&mut c, &on_train);
         self.paint_reflection(&mut c, &v);
         for r in &self.line {
             if let Some(road) = r.road {

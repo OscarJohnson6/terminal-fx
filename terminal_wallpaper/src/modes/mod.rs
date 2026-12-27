@@ -28,6 +28,7 @@ pub mod reaction_diffusion;
 pub mod oven_meatballs;
 pub mod street_parallax;
 pub mod factory_supply_run;
+pub mod fireside;
 pub mod spirit_grove;
 pub mod lava_lamp;
 pub mod potion_lab;

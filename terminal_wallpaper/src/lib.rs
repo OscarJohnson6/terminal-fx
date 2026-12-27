@@ -26,6 +26,7 @@ use wasm_bindgen::prelude::*;
 mod ansi;
 mod canvas;
 mod color;
+mod fire;
 mod leaf;
 mod mode_base;
 mod mode_registry;

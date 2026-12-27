@@ -13,8 +13,8 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 ---
 
 ### Aurora City — Futuristic skyline and aurora
-- Verdict: keep
-- Ideas: a lot of filters and things happening at once; calm it down. Other modes also do a city, but this one is worth keeping.
+- Verdict: keep (done)
+- Rebuilt: scan lines, sweep bar and pulsing glows removed; planets, moons and galaxy sky, slow aurora curtains, cars landing at a planet-shaped restaurant and a rooftop pad, water reflections. Settings: aurora strength, flying cars, shooting stars.
 
 ### Beach Shore — ASCII shoreline scene
 - Verdict: fix
@@ -40,7 +40,8 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Bug: pixels start to fall, stop in mid-air before landing, then get rebuilt there. Nothing checks whether a block has support under it.
 
 ### Crystal Vine — Shimmering vine and crystals
-- Verdict: keep
+- Verdict: keep (done)
+- Rebuilt: two tales at a tower, taking turns. A dryad plants and sings up a crystal vine, or a girl lets down her golden hair; a man with a torch burns it from the bottom up, and it grows again. Settings: story, story speed, time of day.
 - Color: no tint (rainbow wash)
 - Ideas: a dryad walks in from one side and plants a seed that grows the vine; later someone from the other side burns it, and the cycle repeats. Story setting: alternate version where a girl in a tower lets her hair down as the vine (fairy-tale style), he burns it, and she lets it down again later.
 
@@ -166,9 +167,17 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 
 ### Factory Supply Run — Dynamic factory supply chain simulation
 *Seen (code): traps never kill. A bot near an active trap only slows down, and a brave bot walks straight through (`factory_supply_run.rs:528`).*
-- Verdict: fix
+- Verdict: fix (done)
+- Rebuilt: bots carry parts from the lit door to a product that is built piece by piece, then shipped, and the next shift runs the other way. Traps warn first and always stop a bot that touches an active one. Settings: bots, trap speed, a switch per trap (press, steam, saw, magnet, floor hatch).
 - Settings: which traps appear
 - Ideas: an active trap kills or stops a bot that touches it; bots spawn from the side whose lights were lit and must cross the floor; new drop trap they jump over; make it clearer what the bots are doing.
+
+### Fire — Log fire, alone or in a fireplace
+- New (done). Flames and burning logs live in `src/fire.rs` so other modes can use them. Settings: view, fire size, burn speed, flame colour, wind.
+
+### Planned new modes
+- Coral Reef: side view, schools of fish, shark, octopus, a small submarine and a shipwreck.
+- Castle Village: a still view over the whole town from above at an angle, people as small pixels. Try an optional close-up view.
 
 ### Spirit Grove — Mystical grove with floating spirits
 *Seen: slow to fill in at the start.*
@@ -178,8 +187,8 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Verdict: keep
 
 ### Potion Lab — Alchemy lab with bubbling potions
-- Verdict: keep
-- Ideas: looks like a faint haze over it; check whether it is the theme tint.
+- Verdict: keep (done)
+- Rebuilt: the haze was see-through painting inside the mode, not the theme. Solid room, shelf potions that bubble, fizz, glow or smoke, a cat, six redrawn results. Settings: potion colour, brewing speed.
 
 ---
 

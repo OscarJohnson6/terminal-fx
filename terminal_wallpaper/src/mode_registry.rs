@@ -130,6 +130,7 @@ macro_rules! register_all {
                 "tidal" | "tidal_beach"         => "beach_shore",
                 "factions" | "faction_war"      => "faction_wars",
                 "train"                         => "train_journey",
+                "fireplace" | "fireside"        => "fire",
                 other => other,
             };
             MODES.iter().find(|e| e.id == key)
@@ -181,6 +182,7 @@ mod descriptors {
         oven_meatballs::OvenMeatballsMode,
         street_parallax::StreetParallaxMode,
         factory_supply_run::FactorySupplyRunMode,
+        fireside::FiresideMode,
         spirit_grove::SpiritGroveMode,
         lava_lamp::LavaLampMode,
         potion_lab::PotionLabMode,
@@ -348,6 +350,12 @@ mod descriptors {
         const DESC: &'static str = "City street with parallax layers";
         const FPS:  u32          = 60;
     }
+    impl ModeDescriptor for FiresideMode {
+        const ID:   &'static str = "fire";
+        const NAME: &'static str = "Fire";
+        const DESC: &'static str = "Log fire, alone or in a fireplace";
+        const FPS:  u32          = 50;
+    }
     impl ModeDescriptor for FactorySupplyRunMode {
         const ID:   &'static str = "factory_supply_run";
         const NAME: &'static str = "Factory Supply Run";
@@ -407,6 +415,7 @@ register_all!(
     oven_meatballs::OvenMeatballsMode,
     street_parallax::StreetParallaxMode,
     factory_supply_run::FactorySupplyRunMode,
+    fireside::FiresideMode,
     spirit_grove::SpiritGroveMode,
     lava_lamp::LavaLampMode,
     potion_lab::PotionLabMode,

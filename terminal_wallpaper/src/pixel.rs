@@ -104,6 +104,21 @@ impl Canvas {
         }
     }
 
+    /// The frame with every pixel drawn `k` times as big, cut to `w` x `h`.
+    /// Lets a mode paint a small world and still fill a very large window.
+    pub fn enlarged(self, k: usize, w: usize, h: usize) -> Canvas {
+        if k <= 1 && self.w == w && self.h == h {
+            return self;
+        }
+        let k = k.max(1);
+        let mut pix = Vec::with_capacity(w * h);
+        for y in 0..h {
+            let row = (y / k).min(self.h - 1) * self.w;
+            pix.extend((0..w).map(|x| self.pix[row + (x / k).min(self.w - 1)]));
+        }
+        Canvas { w, h, pix }
+    }
+
     /// The frame as terminal text: one '▀' per cell, top pixel as the
     /// foreground colour and bottom pixel as the background.
     pub fn to_half_blocks(&self) -> String {

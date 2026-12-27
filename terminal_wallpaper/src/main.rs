@@ -26,6 +26,7 @@
 mod ansi;
 mod color;
 mod menu;
+mod fire;
 mod leaf;
 mod mode_base;
 mod mode_registry;
