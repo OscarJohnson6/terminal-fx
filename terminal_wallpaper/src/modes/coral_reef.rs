@@ -25,6 +25,7 @@
 use crate::color::ColorProvider;
 use crate::mode_base::{Mode, Param};
 use crate::pixel::{blank, cycle_phase, hash, light_at, mix, scale, smoothstep, vnoise1, vnoise2, Canvas, Layer, Light, Rgb, CYCLE_TIMES};
+use crate::sprite::{Ink, Look};
 use rand::rngs::ThreadRng;
 use rand::RngExt;
 use std::f64::consts::{PI, TAU};
@@ -69,8 +70,81 @@ const SUB: &[&str] = &[
 ];
 const PARROT: &[&str] = &["...ppp...", "t.aaaaaa.", "ttabababk", "t.aaaaaao", "...ppp..."];
 const CRAB: &[&str] = &["r.......r", "rr.k.k.rr", ".rrrrrrr.", "..rRRRr.."];
-const SEAHORSE: &[&str] = &["..oo...", ".oookoo", ".ooo...", "yyoo...", "yyooo..", ".yooy..", "..oy...", "...oo..", "....oo.", "...oo.."];
+/// Two frames, for the beat of its fin.
+const SEAHORSE: [&[&str]; 2] = [
+    &["..oo...", ".oookoo", ".ooo...", "yyoo...", "yyooo..", ".yooy..", "..oy...", "...oo..", "....oo.", "...oo.."],
+    &["..oo...", ".oookoo", ".ooo...", "YYoo...", "YYooo..", ".YooY..", "..oY...", "...oo..", "....oo.", "...oo.."],
+];
 const BOOT: &[&str] = &["bbb..", "bBb..", "bBb..", "bBbbb", "kkkkk"];
+
+enum Creature {
+    Shark,
+    Turtle,
+    Sub,
+    Parrot,
+    Boot,
+    Seahorse,
+}
+
+impl Look for Creature {
+    fn rows(&self, t: f64) -> &'static [&'static str] {
+        match self {
+            Creature::Shark => SHARK,
+            Creature::Turtle => TURTLE,
+            Creature::Sub => SUB,
+            Creature::Parrot => PARROT,
+            Creature::Boot => BOOT,
+            Creature::Seahorse => SEAHORSE[usize::from((t * 14.0).sin() > 0.0)],
+        }
+    }
+
+    fn ink(&self, ch: u8) -> Option<Ink> {
+        use Ink::{Bright, Lit};
+        Some(match (self, ch) {
+            (_, b'.') => return None,
+            (Creature::Shark, b's') => Lit((112, 130, 148)),
+            (Creature::Shark, b'd') => Lit((140, 158, 174)),
+            (Creature::Shark, b'w') => Lit((226, 234, 238)),
+            (Creature::Shark, b'g') => Lit((74, 88, 104)),
+            (Creature::Shark, b'e') => Lit((250, 250, 220)),
+            (Creature::Shark, b'k') => Lit((28, 30, 40)),
+            (Creature::Turtle, b's') => Lit((92, 122, 62)),
+            (Creature::Turtle, b'S') => Lit((158, 150, 74)),
+            (Creature::Turtle, b'h') => Lit((134, 186, 104)),
+            (Creature::Turtle, b'y') => Lit((226, 208, 140)),
+            (Creature::Turtle, b'e') => Bright((24, 28, 30)),
+            (Creature::Sub, b'y') => Lit((255, 208, 56)),
+            (Creature::Sub, b'Y') => Lit((226, 164, 40)),
+            (Creature::Sub, b'o') => Lit((206, 84, 60)),
+            (Creature::Sub, b'g') => Lit((150, 104, 44)),
+            (Creature::Sub, b'b') => Bright((150, 226, 246)),
+            (Creature::Sub, b'w') => Bright((246, 252, 255)),
+            (Creature::Sub, b'l') => Bright((255, 250, 214)),
+            (Creature::Parrot, b'a') => Lit((60, 206, 190)),
+            (Creature::Parrot, b'b') => Lit((250, 120, 170)),
+            (Creature::Parrot, b'p') => Lit((120, 110, 230)),
+            (Creature::Parrot, b't') => Lit((250, 200, 80)),
+            (Creature::Parrot, b'o') => Lit((255, 150, 90)),
+            (Creature::Parrot, b'k') => Lit((24, 24, 36)),
+            (Creature::Boot, b'b') => Bright((120, 84, 56)),
+            (Creature::Boot, b'B') => Bright((158, 114, 76)),
+            (Creature::Boot, b'k') => Bright((50, 40, 40)),
+            (Creature::Seahorse, b'o') => Lit((255, 168, 60)),
+            (Creature::Seahorse, b'y') => Lit((240, 190, 90)),
+            (Creature::Seahorse, b'Y') => Lit((255, 226, 130)),
+            (Creature::Seahorse, b'k') => Lit((30, 24, 30)),
+            _ => return None,
+        })
+    }
+
+    fn wave(&self, t: f64, back: f64) -> f64 {
+        match self {
+            Creature::Shark => (t * 3.4 - back * 2.0).sin() * 1.5 * back * back,
+            Creature::Parrot => (t * 9.0).sin() * 0.7 * back,
+            _ => 0.0,
+        }
+    }
+}
 
 /// Body, back and tail of the small schooling fish.
 const SCHOOLS: [(Rgb, Rgb, Rgb); 4] = [
@@ -79,22 +153,6 @@ const SCHOOLS: [(Rgb, Rgb, Rgb); 4] = [
     ((255, 112, 92), (214, 64, 84), (255, 210, 190)),
     ((120, 232, 214), (50, 160, 180), (220, 255, 246)),
 ];
-
-fn sprite(c: &mut Canvas, rows: &[&str], x: f64, y: f64, right: bool, wag: &dyn Fn(f64) -> f64, col: &dyn Fn(u8) -> Option<Rgb>) {
-    let w = rows[0].len() as i32;
-    let left = (x - w as f64 / 2.0).round() as i32;
-    let top = (y - rows.len() as f64 / 2.0).round() as i32;
-    for (j, row) in rows.iter().enumerate() {
-        for (i, ch) in row.bytes().enumerate() {
-            if let Some(p) = col(ch) {
-                // `wag` moves the tail end more than the head.
-                let up = wag(1.0 - i as f64 / w as f64).round() as i32;
-                let i = i as i32;
-                c.set(left + if right { i } else { w - 1 - i }, top + j as i32 + up, p);
-            }
-        }
-    }
-}
 
 fn line(c: &mut Canvas, a: (f64, f64), b: (f64, f64), col: Rgb) {
     let n = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil().max(1.0) as i32;
@@ -814,7 +872,7 @@ impl CoralReefMode {
             for e in self.events.iter().filter(|e| e.kind.depth() == depth) {
                 let (x, y) = self.spot(s, e);
                 match e.kind {
-                    Kind::Shark => self.paint_shark(&mut c, &sea, x, y, e.right),
+                    Kind::Shark => Creature::Shark.draw(&mut c, x, y, e.right, self.time, |p| sea.tint(p, y, 0.03)),
                     Kind::Whale => self.paint_whale(&mut c, s, &sea, x, y, e.right),
                     Kind::Sub => self.paint_sub(&mut c, s, &sea),
                     Kind::Turtle => self.paint_turtle(&mut c, &sea, x, y, e.right),
@@ -1108,25 +1166,6 @@ impl CoralReefMode {
         }
     }
 
-    fn paint_shark(&self, c: &mut Canvas, sea: &Sea, x: f64, y: f64, right: bool) {
-        let t = self.time;
-        sprite(c, SHARK, x, y, right, &|f| (t * 3.4 - f * 2.0).sin() * 1.5 * f * f, &|ch| {
-            Some(sea.tint(
-                match ch {
-                    b's' => (112, 130, 148),
-                    b'd' => (140, 158, 174),
-                    b'w' => (226, 234, 238),
-                    b'g' => (74, 88, 104),
-                    b'e' => (250, 250, 220),
-                    b'k' => (28, 30, 40),
-                    _ => return None,
-                },
-                y,
-                0.03,
-            ))
-        });
-    }
-
     fn paint_turtle(&self, c: &mut Canvas, sea: &Sea, x: f64, y: f64, right: bool) {
         let dir = if right { 1.0 } else { -1.0 };
         let stroke = (self.time * 1.7).sin();
@@ -1142,16 +1181,7 @@ impl CoralReefMode {
                 c.put(px - dir, py, shade, 1.0);
             }
         }
-        sprite(c, TURTLE, x, y, right, &|_| 0.0, &|ch| {
-            Some(match ch {
-                b's' => sea.tint((92, 122, 62), y, 0.03),
-                b'S' => sea.tint((158, 150, 74), y, 0.03),
-                b'h' => skin,
-                b'e' => (24, 28, 30),
-                b'y' => sea.tint((226, 208, 140), y, 0.03),
-                _ => return None,
-            })
-        });
+        Creature::Turtle.draw(c, x, y, right, self.time, |p| sea.tint(p, y, 0.03));
     }
 
     /// Far off, so it is mostly a shape in the blue.
@@ -1341,18 +1371,7 @@ impl CoralReefMode {
                 }
             }
         }
-        sprite(c, SUB, x, y, right, &|_| 0.0, &|ch| {
-            Some(match ch {
-                b'y' => sea.tint((255, 208, 56), y, 0.0),
-                b'Y' => sea.tint((226, 164, 40), y, 0.0),
-                b'o' => sea.tint((206, 84, 60), y, 0.0),
-                b'g' => sea.tint((150, 104, 44), y, 0.0),
-                b'b' => (150, 226, 246),
-                b'w' => (246, 252, 255),
-                b'l' => (255, 250, 214),
-                _ => return None,
-            })
-        });
+        Creature::Sub.draw(c, x, y, right, self.time, |p| sea.tint(p, y, 0.0));
         // The propeller.
         let spin = ((self.time * 13.0).sin() * 3.0).round() as i32;
         for dy in -spin.abs()..=spin.abs() {
@@ -1361,6 +1380,7 @@ impl CoralReefMode {
     }
 
     fn paint_hook(&self, c: &mut Canvas, s: &Scene, sea: &Sea, e: &Event) {
+        let t = self.time;
         let (step, q) = hook_part(e.t);
         let hook = self.hook(s, e);
         let string = |y: f64| sea.tint((236, 240, 244), y, 0.0);
@@ -1393,35 +1413,14 @@ impl CoralReefMode {
                 c.put(hook.0 + dx, hook.1 + dy, worm, 1.0);
             }
         }
-        let boot_col = |ch: u8| match ch {
-            b'b' => Some((120, 84, 56)),
-            b'B' => Some((158, 114, 76)),
-            b'k' => Some((50, 40, 40)),
-            _ => None,
-        };
         if self.trick == Trick::Boot && (step == Step::Trick && q > 0.55 || step == Step::Reel) {
-            sprite(c, BOOT, hook.0, hook.1 + 4.5, true, &|_| 0.0, &boot_col);
+            Creature::Boot.draw(c, hook.0, hook.1 + 4.5, true, t, |p| p);
         }
         let Some((fx, fy, right)) = self.trickster(s, e) else { return };
         if self.trick == Trick::Boot && q < 0.55 {
-            sprite(c, BOOT, fx - 6.0, fy + 1.0, true, &|_| 0.0, &boot_col);
+            Creature::Boot.draw(c, fx - 6.0, fy + 1.0, true, t, |p| p);
         }
-        let t = self.time;
-        sprite(c, PARROT, fx, fy, right, &|f| (t * 9.0).sin() * 0.7 * f, &|ch| {
-            Some(sea.tint(
-                match ch {
-                    b'a' => (60, 206, 190),
-                    b'b' => (250, 120, 170),
-                    b'p' => (120, 110, 230),
-                    b't' => (250, 200, 80),
-                    b'o' => (255, 150, 90),
-                    b'k' => (24, 24, 36),
-                    _ => return None,
-                },
-                fy,
-                0.0,
-            ))
-        });
+        Creature::Parrot.draw(c, fx, fy, right, t, |p| sea.tint(p, fy, 0.0));
         if self.trick == Trick::Steal && q > 0.5 {
             let dir = if right { 1.0 } else { -1.0 };
             for i in 0..3 {
@@ -1505,20 +1504,7 @@ impl CoralReefMode {
         let j = 27.0 * a.grown() * 0.42;
         let x = a.x + self.current(a.x, j * 0.08) * j * 0.13;
         let y = a.y - j;
-        let fin = (self.time * 14.0).sin() > 0.0;
-        sprite(c, SEAHORSE, x - 1.0, y - 3.0, false, &|_| 0.0, &|ch| {
-            Some(sea.tint(
-                match ch {
-                    b'o' => (255, 168, 60),
-                    b'y' if fin => (255, 226, 130),
-                    b'y' => (240, 190, 90),
-                    b'k' => (30, 24, 30),
-                    _ => return None,
-                },
-                y,
-                0.0,
-            ))
-        });
+        Creature::Seahorse.draw(c, x - 1.0, y - 3.0, false, self.time, |p| sea.tint(p, y, 0.0));
     }
 
     /// How far the clam is open (0..1), and whether it has a pearl this

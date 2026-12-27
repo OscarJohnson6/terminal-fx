@@ -36,6 +36,7 @@
 use crate::ansi::{rgb, RESET};
 use crate::color::ColorProvider;
 use crate::mode_base::Mode;
+use crate::pixel::{blend, in_bounds};
 use rand::RngExt;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -56,8 +57,6 @@ struct GroveTree {
     base_y: f64,
     seed_t: f64,
     total_t: f64,
-    height_scale: f64,
-    lean: f64,
     hue_shift: f64,
 }
 
@@ -166,8 +165,6 @@ impl SpiritGroveMode {
                 base_y: self.ground_y,
                 seed_t: i as f64 * rng.random_range(0.55..1.05),
                 total_t: 0.0,
-                height_scale: scale,
-                lean,
                 hue_shift: rng.random_range(0.0..1.0),
             };
 
@@ -495,7 +492,7 @@ impl SpiritGroveMode {
 
         for y in 0..h {
             let t = y as f64 / h.max(1) as f64;
-            let mut col = lerp_rgb(top, bottom, t.powf(0.82));
+            let mut col = blend(top, bottom, t.powf(0.82));
 
             let breeze = ((t_abs * 0.25 + y as f64 * 0.15).sin() + 1.0) * 0.5;
             col = blend(col, (255, 160, 95), breeze * 0.025);
@@ -747,10 +744,6 @@ impl SpiritGroveMode {
 
 // ── Low-level helpers ────────────────────────────────────────────────────────
 
-fn in_bounds(w: usize, h: usize, x: i32, y: i32) -> bool {
-    x >= 0 && y >= 0 && x < w as i32 && y < h as i32
-}
-
 fn draw_seg(
     buf: &mut Vec<Vec<String>>,
     w: usize,
@@ -812,7 +805,7 @@ fn branch_color(depth: u32, season: Season, shift: f64) -> (u8, u8, u8) {
     let trunk = (82, 52, 22);
 
     let leaf = leaf_color(season, shift, t);
-    lerp_rgb(trunk, leaf, t.powf(1.35))
+    blend(trunk, leaf, t.powf(1.35))
 }
 
 fn leaf_color(season: Season, shift: f64, amount: f64) -> (u8, u8, u8) {
@@ -821,7 +814,7 @@ fn leaf_color(season: Season, shift: f64, amount: f64) -> (u8, u8, u8) {
         Season::Summer => (35, 180, 65),
         Season::Autumn => {
             let warm = ((shift + amount) * TAU).sin() * 0.5 + 0.5;
-            lerp_rgb((235, 130, 55), (210, 185, 65), warm)
+            blend((235, 130, 55), (210, 185, 65), warm)
         }
         Season::Winter => (170, 190, 185),
     };
@@ -829,12 +822,3 @@ fn leaf_color(season: Season, shift: f64, amount: f64) -> (u8, u8, u8) {
     base
 }
 
-fn lerp_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f64) -> (u8, u8, u8) {
-    let t = t.clamp(0.0, 1.0);
-    let c = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * t) as u8;
-    (c(a.0, b.0), c(a.1, b.1), c(a.2, b.2))
-}
-
-fn blend(a: (u8, u8, u8), b: (u8, u8, u8), t: f64) -> (u8, u8, u8) {
-    lerp_rgb(a, b, t)
-}

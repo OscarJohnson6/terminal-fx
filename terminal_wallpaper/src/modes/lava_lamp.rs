@@ -29,14 +29,12 @@
 // In register_all!:
 //   lava_lamp::LavaLampMode,
 
-use crate::ansi::{bg_rgb, rgb, RESET};
 use crate::color::ColorProvider;
 use crate::mode_base::Mode;
+use crate::pixel::{Pix, Rgb, blend, in_bounds, rows_to_text, set_blend, smoothstep};
 use rand::RngExt;
 use std::f64::consts::TAU;
 
-type Rgb = (u8, u8, u8);
-type Pix = Vec<Vec<Rgb>>;
 
 #[derive(Clone, Copy)]
 struct Blob {
@@ -403,7 +401,7 @@ impl Mode for LavaLampMode {
         paint_table_reflection(&mut pix, w, ph, &geom, self.time);
         paint_vignette(&mut pix, w, ph);
 
-        half_blocks(&pix, w, h)
+        rows_to_text(&pix, w, h)
     }
 }
 
@@ -445,7 +443,7 @@ fn paint_background(pix: &mut Pix, w: usize, ph: usize, time: f64) {
 
     for y in 0..ph {
         let yf = y as f64 / ph.max(1) as f64;
-        let mut col = lerp(top, bottom, yf.powf(0.85));
+        let mut col = blend(top, bottom, yf.powf(0.85));
 
         let wall_wave = ((time * 0.18 + y as f64 * 0.065).sin() + 1.0) * 0.5;
         let accent = (150, 65, 210);
@@ -725,17 +723,6 @@ fn heat_color_for_blob(blob: Rgb) -> Rgb {
 
 // ── Primitive drawing ─────────────────────────────────────────────────────────
 
-fn in_bounds(w: usize, ph: usize, x: i32, y: i32) -> bool {
-    x >= 0 && y >= 0 && x < w as i32 && y < ph as i32
-}
-
-fn set_blend(pix: &mut Pix, w: usize, ph: usize, x: i32, y: i32, col: Rgb, alpha: f64) {
-    if in_bounds(w, ph, x, y) {
-        let current = pix[y as usize][x as usize];
-        pix[y as usize][x as usize] = blend(current, col, alpha);
-    }
-}
-
 fn paint_rect(pix: &mut Pix, w: usize, ph: usize, x: f64, y: f64, rw: f64, rh: f64, col: Rgb, power: f64) {
     let min_x = x.floor() as i32;
     let max_x = (x + rw).ceil() as i32;
@@ -833,23 +820,6 @@ fn paint_ring(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col:
     }
 }
 
-fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
-    let t = ((x - edge0) / (edge1 - edge0).max(0.0001)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let c = |av: u8, bv: u8| (av as f64 + (bv as f64 - av as f64) * t) as u8;
-    (c(a.0, b.0), c(a.1, b.1), c(a.2, b.2))
-}
-
-fn blend(bg: Rgb, fg: Rgb, alpha: f64) -> Rgb {
-    let a = alpha.clamp(0.0, 1.0);
-    let mix = |b: u8, f: u8| (b as f64 + (f as f64 - b as f64) * a) as u8;
-    (mix(bg.0, fg.0), mix(bg.1, fg.1), mix(bg.2, fg.2))
-}
-
 fn brighten(c: Rgb, n: i32) -> Rgb {
     let b = |v: u8| (v as i32 + n).clamp(0, 255) as u8;
     (b(c.0), b(c.1), b(c.2))
@@ -864,44 +834,3 @@ fn darken(c: Rgb, f: f64) -> Rgb {
     )
 }
 
-fn half_blocks(pix: &Pix, w: usize, h: usize) -> String {
-    let mut out = String::with_capacity(w * h * 24);
-
-    let mut last_fg: Option<Rgb> = None;
-    let mut last_bg: Option<Rgb> = None;
-
-    for y in 0..h {
-        let upper = y * 2;
-        let lower = y * 2 + 1;
-
-        for x in 0..w {
-            let base_fg = pix[upper][x];
-            let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
-
-            let fg = base_fg;
-            let bg = base_bg;
-
-            if Some(fg) != last_fg {
-                out.push_str(&rgb(fg.0, fg.1, fg.2));
-                last_fg = Some(fg);
-            }
-
-            if Some(bg) != last_bg {
-                out.push_str(&bg_rgb(bg.0, bg.1, bg.2));
-                last_bg = Some(bg);
-            }
-
-            out.push('▀');
-        }
-
-        out.push_str(RESET);
-        last_fg = None;
-        last_bg = None;
-
-        if y < h - 1 {
-            out.push('\n');
-        }
-    }
-
-    out
-}

@@ -43,6 +43,7 @@
 use crate::ansi::RESET;
 use crate::color::ColorProvider;
 use crate::mode_base::{Mode, Param};
+use crate::pixel::{hash, mix};
 use rand::RngExt;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -673,7 +674,7 @@ impl FactionWarsMode {
                 else if m > wet { FOREST }
                 else { PLAINS };
             let (x, y) = ((i % w) as i32, (i / w) as i32);
-            let j = ((hash2(x, y, seed ^ 0x51ED) - 0.5) * 14.0) as i32;
+            let j = ((hash(x, y, seed ^ 0x51ED) - 0.5) * 14.0) as i32;
             let base = TERRAIN_COLORS[terrain as usize];
             let ch = |c: u8| (c as i32 + j).clamp(0, 255) as u8;
             self.ground.push((ch(base.0), ch(base.1), ch(base.2)));
@@ -2180,24 +2181,15 @@ fn missile_pos(m: &Missile, w: usize) -> (f32, f32) {
     (x, y)
 }
 
-fn hash2(x: i32, y: i32, seed: u32) -> f64 {
-    let mut h = (x as u32).wrapping_mul(374_761_393)
-        ^ (y as u32).wrapping_mul(668_265_263)
-        ^ seed.wrapping_mul(2_246_822_519);
-    h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
-    h ^= h >> 16;
-    (h & 0xFF_FFFF) as f64 / 16_777_215.0
-}
-
 fn value_noise(x: f64, y: f64, seed: u32) -> f64 {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     let (sx, sy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
     let (xi, yi) = (x0 as i32, y0 as i32);
-    let a = hash2(xi, yi, seed);
-    let b = hash2(xi + 1, yi, seed);
-    let c = hash2(xi, yi + 1, seed);
-    let d = hash2(xi + 1, yi + 1, seed);
+    let a = hash(xi, yi, seed);
+    let b = hash(xi + 1, yi, seed);
+    let c = hash(xi, yi + 1, seed);
+    let d = hash(xi + 1, yi + 1, seed);
     let top = a + (b - a) * sx;
     let bottom = c + (d - c) * sx;
     top + (bottom - top) * sy
@@ -2219,12 +2211,6 @@ fn percentile(v: &[f64], p: f64) -> f64 {
     let mut s = v.to_vec();
     s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     s[((s.len() - 1) as f64 * p) as usize]
-}
-
-fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let l = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * t).round() as u8;
-    (l(a.0, b.0), l(a.1, b.1), l(a.2, b.2))
 }
 
 // ── Mode trait ──────────────────────────────────────────────────────

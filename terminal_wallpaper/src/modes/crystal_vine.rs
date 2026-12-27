@@ -22,6 +22,7 @@
 use crate::color::ColorProvider;
 use crate::mode_base::{Mode, Param};
 use crate::pixel::{self, blank, cycle_phase, hash, light_at, mix, scale, smoothstep, vnoise1, Canvas, Cloud, Layer, Light, Rgb, CYCLE_TIMES};
+use crate::sprite::Sprite;
 use rand::RngExt;
 use std::f64::consts::{PI, TAU};
 
@@ -805,7 +806,7 @@ impl CrystalVineMode {
         let sink = if p.kneel { 3 } else { 0 };
         let feet = s.ground;
         let x = p.x.round() as i32;
-        draw_body(c, DRYAD_BODY, x, feet - 2 + sink, !p.right, &|ch| col(ch).map(&lit));
+        Sprite::at(DRYAD_BODY, x - 3, feet - 1 + sink - DRYAD_BODY.len() as i32).flip(!p.right).draw(c, |ch| col(ch).map(&lit));
         if !p.kneel {
             legs(c, x, feet, self.stride(p), lit((168, 214, 142)));
         }
@@ -857,7 +858,7 @@ impl CrystalVineMode {
             _ => None,
         };
         let x = p.x.round() as i32;
-        draw_body(c, MAN_BODY, x, s.ground - 2, p.right, &|ch| col(ch).map(&lit));
+        Sprite::at(MAN_BODY, x - 3, s.ground - 1 - MAN_BODY.len() as i32).flip(p.right).draw(c, |ch| col(ch).map(&lit));
         legs(c, x, s.ground, self.stride(p), lit((50, 42, 50)));
         let dir = if p.right { 1.0 } else { -1.0 };
         let (tx, ty) = self.torch_tip(s, p);
@@ -947,19 +948,6 @@ fn shine(c: &mut Canvas, s: &Scene, x: f64, y: f64, r: f64, col: Rgb, a: f64) {
                 let under = |a: u8, b: u8| (a as u32 * b as u32 / 255) as u8;
                 let lit = (under(p.0, col.0), under(p.1, col.1), under(p.2, col.2));
                 c.pix[i] = pixel::add(c.pix[i], lit, a * (1.0 - d).powf(1.3));
-            }
-        }
-    }
-}
-
-/// Draw a figure 7 wide with its lowest row at `foot`, centred on `x`.
-fn draw_body(c: &mut Canvas, rows: &[&str], x: i32, foot: i32, flip: bool, col: &dyn Fn(u8) -> Option<Rgb>) {
-    for (i, row) in rows.iter().enumerate() {
-        let y = foot - (rows.len() - 1 - i) as i32;
-        for (j, ch) in row.bytes().enumerate() {
-            if let Some(p) = col(ch) {
-                let dx = j as i32 - 3;
-                c.set(x + if flip { -dx } else { dx }, y, p);
             }
         }
     }

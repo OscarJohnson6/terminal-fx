@@ -18,14 +18,12 @@
 //   meatballs, salmon, steak bites, roasted potatoes, peppers, mushrooms,
 //   eggs, chicken skewers.
 
-use crate::ansi::{bg_rgb, rgb, RESET};
 use crate::color::ColorProvider;
 use crate::mode_base::{Mode, Param};
+use crate::pixel::{Pix, Rgb, blend, in_bounds, rows_to_text, soft_circle, soft_line};
 use rand::RngExt;
 use std::f64::consts::TAU;
 
-type Rgb = (u8, u8, u8);
-type Pix = Vec<Vec<Rgb>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -453,20 +451,16 @@ impl Mode for OvenMeatballsMode {
         paint_oven_door(&mut pix, w, ph, self.door_open, self.time);
         paint_label(&mut pix, w, ph, self.food.name(), self.stage, self.stage_time);
 
-        half_blocks(&pix, w, h)
+        rows_to_text(&pix, w, h)
     }
 }
 
 fn tray_rect(w: f64, ph: f64, offset_x: f64) -> (f64, f64, f64, f64) {
-    let tw = (w * 0.64).clamp(32.0, w * 0.82);
+    let tw = (w * 0.64).max(32.0).min(w * 0.82);
     let th = (ph * 0.17).clamp(8.0, 17.0);
     let x = w * 0.5 - tw * 0.5 + offset_x;
     let y = ph * 0.60;
     (x, y, tw, th)
-}
-
-fn in_bounds(w: usize, ph: usize, x: i32, y: i32) -> bool {
-    x >= 0 && y >= 0 && x < w as i32 && y < ph as i32
 }
 
 fn ease_out(t: f64) -> f64 {
@@ -497,9 +491,9 @@ fn paint_oven_background(pix: &mut Pix, w: usize, ph: usize, time: f64) {
         let bottom = (20, 12, 10);
 
         let mut col = if yf < 0.55 {
-            lerp(top, mid, yf / 0.55)
+            blend(top, mid, yf / 0.55)
         } else {
-            lerp(mid, bottom, (yf - 0.55) / 0.45)
+            blend(mid, bottom, (yf - 0.55) / 0.45)
         };
 
         let heat = ((time * 3.0 + y as f64 * 0.10).sin() + 1.0) * 0.5;
@@ -540,9 +534,9 @@ fn paint_heating_elements(pix: &mut Pix, w: usize, ph: usize, time: f64, stage: 
         for x in (w as f64 * 0.18) as i32..(w as f64 * 0.82) as i32 {
             let wave = ((x as f64 * 0.22 + time * 5.0).sin() + 1.0) * 0.5;
             let yy = y + (wave * 2.0) as i32 - 1;
-            let col = lerp((130, 30, 10), (255, 90, 22), power * (0.65 + wave * 0.35));
-            paint_soft_circle(pix, w, ph, x as f64, yy as f64, 1.8, col, power * 0.62);
-            paint_soft_circle(pix, w, ph, x as f64, yy as f64, 5.0, col, power * 0.045);
+            let col = blend((130, 30, 10), (255, 90, 22), power * (0.65 + wave * 0.35));
+            soft_circle(1.45, pix, w, ph, x as f64, yy as f64, 1.8, col, power * 0.62);
+            soft_circle(1.45, pix, w, ph, x as f64, yy as f64, 5.0, col, power * 0.045);
         }
     }
 }
@@ -558,7 +552,7 @@ fn paint_oven_rack(pix: &mut Pix, w: usize, ph: usize) {
     }
 
     for x in ((w as f64 * 0.14) as i32..(w as f64 * 0.88) as i32).step_by(6) {
-        draw_soft_line(pix, w, ph, x as f64, y as f64 - 5.0, (x + 8) as f64, y as f64 + 4.0, 0.8, (75, 72, 70), 0.42);
+        soft_line(1.45, pix, w, ph, x as f64, y as f64 - 5.0, (x + 8) as f64, y as f64 + 4.0, 0.8, (75, 72, 70), 0.42);
     }
 }
 
@@ -602,8 +596,7 @@ fn paint_food(
     if matches!(food, FoodKind::ChickenSkewers) {
         for lane in -2..=2 {
             let yy = tray.1 + tray.3 * (0.30 + (lane + 2) as f64 * 0.10);
-            draw_soft_line(
-                pix,
+            soft_line(1.45, pix,
                 w,
                 ph,
                 tray.0 + tray.2 * 0.18,
@@ -624,33 +617,33 @@ fn paint_food(
         let base = food.base_color();
 
         let browned = if batch_burned {
-            lerp(base, (24, 18, 14), (cook * 0.72 * piece.shade).clamp(0.0, 1.0))
+            blend(base, (24, 18, 14), (cook * 0.72 * piece.shade).clamp(0.0, 1.0))
         } else {
-            lerp(base, (74, 40, 25), (cook * 0.46 * piece.shade).clamp(0.0, 1.0))
+            blend(base, (74, 40, 25), (cook * 0.46 * piece.shade).clamp(0.0, 1.0))
         };
         let crisp_edge = if batch_burned { (20, 14, 10) } else { (92, 45, 22) };
-        let highlight = lerp((255, 225, 165), (255, 145, 60), cook.clamp(0.0, 1.0));
+        let highlight = blend((255, 225, 165), (255, 145, 60), cook.clamp(0.0, 1.0));
 
         match food {
             FoodKind::Salmon => {
                 paint_ellipse(pix, w, ph, x, y, piece.rx, piece.ry, browned, 0.90);
-                draw_soft_line(pix, w, ph, x - piece.rx * 0.6, y, x + piece.rx * 0.65, y - 0.7, 0.6, (255, 185, 160), 0.35);
+                soft_line(1.45, pix, w, ph, x - piece.rx * 0.6, y, x + piece.rx * 0.65, y - 0.7, 0.6, (255, 185, 160), 0.35);
             }
             FoodKind::Peppers => {
                 paint_ellipse(pix, w, ph, x, y, piece.rx, piece.ry, browned, 0.82);
-                paint_soft_circle(pix, w, ph, x - piece.rx * 0.35, y - 0.25, 1.1, (255, 190, 70), 0.22);
+                soft_circle(1.45, pix, w, ph, x - piece.rx * 0.35, y - 0.25, 1.1, (255, 190, 70), 0.22);
             }
             FoodKind::Eggs => {
                 paint_ellipse(pix, w, ph, x, y, piece.rx, piece.ry, (245, 240, 210), 0.86);
-                paint_soft_circle(pix, w, ph, x + 0.3, y, piece.ry * 0.58, (245, 185, 60), 0.85);
+                soft_circle(1.45, pix, w, ph, x + 0.3, y, piece.ry * 0.58, (245, 185, 60), 0.85);
                 if char_level > 0.45 {
-                    paint_soft_circle(pix, w, ph, x - 1.2, y - 0.6, 0.8, (255, 255, 230), 0.28);
+                    soft_circle(1.45, pix, w, ph, x - 1.2, y - 0.6, 0.8, (255, 255, 230), 0.28);
                 }
             }
             FoodKind::ChickenSkewers => {
                 paint_ellipse(pix, w, ph, x, y, piece.rx, piece.ry, browned, 0.88);
                 if char_level > 0.35 {
-                    paint_soft_circle(pix, w, ph, x - 0.6, y - 0.5, 1.0, (95, 40, 20), 0.35);
+                    soft_circle(1.45, pix, w, ph, x - 0.6, y - 0.5, 1.0, (95, 40, 20), 0.35);
                 }
             }
             _ => {
@@ -658,7 +651,7 @@ fn paint_food(
                 if char_level > 0.25 {
                     let char_x = x + piece.rx * 0.22;
                     let char_y = y - piece.ry * 0.20;
-                    paint_soft_circle(pix, w, ph, char_x, char_y, 1.1, (70, 34, 20), char_level.min(1.0) * 0.45);
+                    soft_circle(1.45, pix, w, ph, char_x, char_y, 1.1, (70, 34, 20), char_level.min(1.0) * 0.45);
                 }
             }
         }
@@ -672,7 +665,7 @@ fn paint_food(
                 let sx = x + a.cos() * piece.rx * 0.42;
                 let sy = y + a.sin() * piece.ry * 0.38;
                 let amount = ((char_level - 0.30) * 0.38).clamp(0.0, if batch_burned { 0.72 } else { 0.42 });
-                paint_soft_circle(pix, w, ph, sx, sy, 0.7 + k as f64 * 0.08, crisp_edge, amount);
+                soft_circle(1.45, pix, w, ph, sx, sy, 0.7 + k as f64 * 0.08, crisp_edge, amount);
             }
         }
 
@@ -683,8 +676,7 @@ fn paint_food(
 
         if matches!(stage, Stage::Cooking) {
             let glow = (time * 6.0 + piece.phase).sin() * 0.5 + 0.5;
-            paint_soft_circle(
-                pix,
+            soft_circle(1.45, pix,
                 w,
                 ph,
                 x,
@@ -703,14 +695,14 @@ fn paint_particle(pix: &mut Pix, w: usize, ph: usize, p: &Particle) {
     match p.kind {
         ParticleKind::Steam => {
             let r = 2.4 + (1.0 - fade) * 4.0;
-            paint_soft_circle(pix, w, ph, p.x, p.y, r, p.color, fade * 0.15);
+            soft_circle(1.45, pix, w, ph, p.x, p.y, r, p.color, fade * 0.15);
         }
         ParticleKind::Spark => {
-            paint_soft_circle(pix, w, ph, p.x, p.y, 1.3, p.color, fade * 0.72);
-            paint_soft_circle(pix, w, ph, p.x, p.y, 3.6, p.color, fade * 0.08);
+            soft_circle(1.45, pix, w, ph, p.x, p.y, 1.3, p.color, fade * 0.72);
+            soft_circle(1.45, pix, w, ph, p.x, p.y, 3.6, p.color, fade * 0.08);
         }
         ParticleKind::Sizzle => {
-            paint_soft_circle(pix, w, ph, p.x, p.y, 1.0, p.color, fade * 0.55);
+            soft_circle(1.45, pix, w, ph, p.x, p.y, 1.0, p.color, fade * 0.55);
         }
     }
 }
@@ -725,7 +717,7 @@ fn paint_oven_door(pix: &mut Pix, w: usize, ph: usize, door_open: f64, time: f64
     for y in 0..ph {
         for x in 0..w {
             let edge = (x as f64 / w.max(1) as f64 - 0.5).abs() * 2.0;
-            let glass = lerp((25, 18, 15), (75, 35, 18), (1.0 - edge).clamp(0.0, 1.0));
+            let glass = blend((25, 18, 15), (75, 35, 18), (1.0 - edge).clamp(0.0, 1.0));
             pix[y][x] = blend(pix[y][x], glass, alpha * 0.32);
         }
     }
@@ -738,12 +730,12 @@ fn paint_oven_door(pix: &mut Pix, w: usize, ph: usize, door_open: f64, time: f64
 
     let sweep = ((time * 0.8).sin() + 1.0) * 0.5;
     let x0 = w as f64 * (0.25 + sweep * 0.25);
-    draw_soft_line(pix, w, ph, x0, ph as f64 * 0.12, x0 + w as f64 * 0.18, ph as f64 * 0.80, 1.2, (255, 210, 150), alpha * 0.14);
-    draw_soft_line(pix, w, ph, x0 + 8.0, ph as f64 * 0.18, x0 + w as f64 * 0.20, ph as f64 * 0.72, 0.8, (255, 235, 190), alpha * 0.10);
+    soft_line(1.45, pix, w, ph, x0, ph as f64 * 0.12, x0 + w as f64 * 0.18, ph as f64 * 0.80, 1.2, (255, 210, 150), alpha * 0.14);
+    soft_line(1.45, pix, w, ph, x0 + 8.0, ph as f64 * 0.18, x0 + w as f64 * 0.20, ph as f64 * 0.72, 0.8, (255, 235, 190), alpha * 0.10);
 }
 
 fn paint_label(pix: &mut Pix, w: usize, ph: usize, label: &str, stage: Stage, stage_time: f64) {
-    let panel_w = (label.len() as f64 * 4.0 + 18.0).clamp(38.0, w as f64 * 0.45);
+    let panel_w = (label.len() as f64 * 4.0 + 18.0).max(38.0).min(w as f64 * 0.45);
     let x = w as f64 * 0.5 - panel_w * 0.5;
     let y = ph as f64 * 0.035;
 
@@ -760,7 +752,7 @@ fn paint_label(pix: &mut Pix, w: usize, ph: usize, label: &str, stage: Stage, st
         let px = x + 8.0 + i as f64 * 3.0;
         let py = y + 3.5;
         let blink = ((i as f64 * 0.7 + stage_time * 2.0).sin() + 1.0) * 0.5;
-        paint_soft_circle(pix, w, ph, px, py, 0.9, (255, 150, 45), 0.45 + blink * 0.35);
+        soft_circle(1.45, pix, w, ph, px, py, 0.9, (255, 150, 45), 0.45 + blink * 0.35);
     }
 }
 
@@ -806,67 +798,6 @@ fn paint_ellipse(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, rx: f64, 
     }
 }
 
-fn paint_soft_circle(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col: Rgb, power: f64) {
-    let min_x = (cx - r - 1.0).floor() as i32;
-    let max_x = (cx + r + 1.0).ceil() as i32;
-    let min_y = (cy - r - 1.0).floor() as i32;
-    let max_y = (cy + r + 1.0).ceil() as i32;
-
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            if !in_bounds(w, ph, px, py) {
-                continue;
-            }
-
-            let dx = px as f64 - cx;
-            let dy = py as f64 - cy;
-            let d = (dx * dx + dy * dy).sqrt();
-
-            if d <= r {
-                let a = (1.0 - d / r.max(1.0)).powf(1.45) * power;
-                pix[py as usize][px as usize] =
-                    blend(pix[py as usize][px as usize], col, a);
-            }
-        }
-    }
-}
-
-fn draw_soft_line(
-    pix: &mut Pix,
-    w: usize,
-    ph: usize,
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-    radius: f64,
-    col: Rgb,
-    power: f64,
-) {
-    let dx = x2 - x1;
-    let dy = y2 - y1;
-    let steps = (dx.abs().max(dy.abs()) as usize + 1).max(1);
-
-    for i in 0..=steps {
-        let t = i as f64 / steps as f64;
-        let x = x1 + dx * t;
-        let y = y1 + dy * t;
-        paint_soft_circle(pix, w, ph, x, y, radius, col, power);
-    }
-}
-
-fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let c = |av: u8, bv: u8| (av as f64 + (bv as f64 - av as f64) * t) as u8;
-    (c(a.0, b.0), c(a.1, b.1), c(a.2, b.2))
-}
-
-fn blend(bg: Rgb, fg: Rgb, alpha: f64) -> Rgb {
-    let a = alpha.clamp(0.0, 1.0);
-    let mix = |b: u8, f: u8| (b as f64 + (f as f64 - b as f64) * a) as u8;
-    (mix(bg.0, fg.0), mix(bg.1, fg.1), mix(bg.2, fg.2))
-}
-
 fn darken(c: Rgb, f: f64) -> Rgb {
     let s = (1.0 - f).clamp(0.0, 1.0);
     (
@@ -874,48 +805,6 @@ fn darken(c: Rgb, f: f64) -> Rgb {
         (c.1 as f64 * s) as u8,
         (c.2 as f64 * s) as u8,
     )
-}
-
-fn half_blocks(pix: &Pix, w: usize, h: usize) -> String {
-    let mut out = String::with_capacity(w * h * 24);
-
-    let mut last_fg: Option<Rgb> = None;
-    let mut last_bg: Option<Rgb> = None;
-
-    for y in 0..h {
-        let upper = y * 2;
-        let lower = y * 2 + 1;
-
-        for x in 0..w {
-            let base_fg = pix[upper][x];
-            let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
-
-            let fg = base_fg;
-            let bg = base_bg;
-
-            if Some(fg) != last_fg {
-                out.push_str(&rgb(fg.0, fg.1, fg.2));
-                last_fg = Some(fg);
-            }
-
-            if Some(bg) != last_bg {
-                out.push_str(&bg_rgb(bg.0, bg.1, bg.2));
-                last_bg = Some(bg);
-            }
-
-            out.push('▀');
-        }
-
-        out.push_str(RESET);
-        last_fg = None;
-        last_bg = None;
-
-        if y < h - 1 {
-            out.push('\n');
-        }
-    }
-
-    out
 }
 
 impl OvenMeatballsMode {

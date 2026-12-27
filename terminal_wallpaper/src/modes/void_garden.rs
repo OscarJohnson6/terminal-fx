@@ -13,14 +13,12 @@
 // It should feel different from Sky Harbor / Aurora City / Castle Siege:
 // less "scene", more cosmic simulation wallpaper.
 
-use crate::ansi::{bg_rgb, rgb, RESET};
 use crate::color::ColorProvider;
 use crate::mode_base::Mode;
+use crate::pixel::{Pix, Rgb, blend, rows_to_text, soft_circle};
 use rand::RngExt;
 use std::f64::consts::TAU;
 
-type Rgb = (u8, u8, u8);
-type Pix = Vec<Vec<Rgb>>;
 
 #[derive(Clone, Copy)]
 struct Pod {
@@ -55,7 +53,6 @@ struct Comet {
 
 pub struct VoidGardenMode {
     speed: f64,
-    color_provider: ColorProvider,
     time: f64,
     pods: Vec<Pod>,
     dust: Vec<Dust>,
@@ -63,7 +60,7 @@ pub struct VoidGardenMode {
 }
 
 impl VoidGardenMode {
-    pub fn new(speed: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color: ColorProvider) -> Self {
         let mut rng = rand::rng();
 
         let pods = (0..13)
@@ -112,7 +109,6 @@ impl VoidGardenMode {
 
         Self {
             speed,
-            color_provider,
             time: 0.0,
             pods,
             dust,
@@ -196,7 +192,7 @@ impl Mode for VoidGardenMode {
         }
     }
 
-    fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
+    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
         let ph = h * 2;
@@ -224,7 +220,7 @@ impl Mode for VoidGardenMode {
 
         paint_core(&mut pix, w, ph, cx, cy, scale, self.time);
 
-        half_blocks(&pix, w, h, &self.color_provider, t_abs)
+        rows_to_text(&pix, w, h)
     }
 }
 
@@ -233,7 +229,7 @@ fn paint_space(pix: &mut Pix, w: usize, ph: usize, time: f64) {
         let yf = y as f64 / ph.max(1) as f64;
         let top = (2, 3, 12);
         let bottom = (12, 4, 22);
-        let mut col = lerp(top, bottom, yf);
+        let mut col = blend(top, bottom, yf);
 
         let neb = ((time * 0.08 + yf * 8.0).sin() + 1.0) * 0.5;
         col = blend(col, (35, 10, 50), neb * 0.045);
@@ -289,7 +285,7 @@ fn paint_dust(pix: &mut Pix, w: usize, ph: usize, d: &Dust, cx: f64, cy: f64, sc
     }
 
     let energy = (1.0 - d.radius / 110.0).clamp(0.0, 1.0);
-    let col = lerp((60, 80, 130), (180, 255, 220), energy);
+    let col = blend((60, 80, 130), (180, 255, 220), energy);
     pix[py as usize][px as usize] = blend(pix[py as usize][px as usize], col, 0.25 + energy * 0.45);
 }
 
@@ -306,7 +302,7 @@ fn paint_comet(pix: &mut Pix, w: usize, ph: usize, comet: &Comet) {
         let y = comet.y - comet.vy * t * 0.045;
 
         let alpha = fade * (1.0 - t).powf(1.35);
-        paint_soft_circle(pix, w, ph, x, y, 2.2 * (1.0 - t * 0.45), comet.color, alpha * 0.65);
+        soft_circle(1.45, pix, w, ph, x, y, 2.2 * (1.0 - t * 0.45), comet.color, alpha * 0.65);
     }
 }
 
@@ -328,11 +324,11 @@ fn paint_pod(pix: &mut Pix, w: usize, ph: usize, pod: &Pod, cx: f64, cy: f64, sc
         let a = TAU * i as f64 / petals as f64 + pod.phase * 0.20;
         let px = x + a.cos() * petal_r * 0.9;
         let py = y + a.sin() * petal_r * 0.55;
-        paint_soft_circle(pix, w, ph, px, py, petal_r * 0.72, pod.color, 0.45);
+        soft_circle(1.45, pix, w, ph, px, py, petal_r * 0.72, pod.color, 0.45);
     }
 
-    paint_soft_circle(pix, w, ph, x, y, petal_r * 0.82, (245, 245, 210), 0.58);
-    paint_soft_circle(pix, w, ph, x, y, petal_r * 1.8, pod.color, 0.08 + breathe * 0.10);
+    soft_circle(1.45, pix, w, ph, x, y, petal_r * 0.82, (245, 245, 210), 0.58);
+    soft_circle(1.45, pix, w, ph, x, y, petal_r * 1.8, pod.color, 0.08 + breathe * 0.10);
 }
 
 fn paint_orbit_hint(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col: Rgb, alpha: f64) {
@@ -360,17 +356,17 @@ fn paint_core(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, scale: f64, 
     let core_r = 9.0 * scale;
     let pulse = ((time * 1.5).sin() + 1.0) * 0.5;
 
-    paint_soft_circle(pix, w, ph, cx, cy, core_r * 4.2, (110, 50, 180), 0.10 + pulse * 0.06);
+    soft_circle(1.45, pix, w, ph, cx, cy, core_r * 4.2, (110, 50, 180), 0.10 + pulse * 0.06);
     paint_ring(pix, w, ph, cx, cy, core_r * 2.2, (130, 255, 220), 0.28);
     paint_ring(pix, w, ph, cx, cy, core_r * 3.3 + pulse * 2.0, (255, 130, 220), 0.14);
-    paint_soft_circle(pix, w, ph, cx, cy, core_r * 1.55, (20, 5, 35), 0.95);
-    paint_soft_circle(pix, w, ph, cx, cy, core_r * 0.65, (0, 0, 5), 1.0);
+    soft_circle(1.45, pix, w, ph, cx, cy, core_r * 1.55, (20, 5, 35), 0.95);
+    soft_circle(1.45, pix, w, ph, cx, cy, core_r * 0.65, (0, 0, 5), 1.0);
 
     // Accretion slash.
     for i in -28..=28 {
         let x = cx + i as f64 * scale * 0.55;
         let y = cy + (i as f64 * 0.22 + time.sin() * 2.0) * scale * 0.35;
-        paint_soft_circle(pix, w, ph, x, y, 1.4 * scale, (250, 180, 90), 0.35);
+        soft_circle(1.45, pix, w, ph, x, y, 1.4 * scale, (250, 180, 90), 0.35);
     }
 }
 
@@ -399,81 +395,3 @@ fn paint_ring(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col:
     }
 }
 
-fn paint_soft_circle(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col: Rgb, power: f64) {
-    let min_x = (cx - r - 1.0).floor() as i32;
-    let max_x = (cx + r + 1.0).ceil() as i32;
-    let min_y = (cy - r - 1.0).floor() as i32;
-    let max_y = (cy + r + 1.0).ceil() as i32;
-
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            if px < 0 || px >= w as i32 || py < 0 || py >= ph as i32 {
-                continue;
-            }
-
-            let dx = px as f64 - cx;
-            let dy = py as f64 - cy;
-            let d = (dx * dx + dy * dy).sqrt();
-
-            if d <= r {
-                let a = (1.0 - d / r.max(1.0)).powf(1.45) * power;
-                pix[py as usize][px as usize] =
-                    blend(pix[py as usize][px as usize], col, a);
-            }
-        }
-    }
-}
-
-fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let c = |av: u8, bv: u8| (av as f64 + (bv as f64 - av as f64) * t) as u8;
-    (c(a.0, b.0), c(a.1, b.1), c(a.2, b.2))
-}
-
-fn blend(bg: Rgb, fg: Rgb, alpha: f64) -> Rgb {
-    let a = alpha.clamp(0.0, 1.0);
-    let mix = |b: u8, f: u8| (b as f64 + (f as f64 - b as f64) * a) as u8;
-    (mix(bg.0, fg.0), mix(bg.1, fg.1), mix(bg.2, fg.2))
-}
-
-fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_abs: f64) -> String {
-    let mut out = String::with_capacity(w * h * 24);
-
-    let mut last_fg: Option<Rgb> = None;
-    let mut last_bg: Option<Rgb> = None;
-
-    for y in 0..h {
-        let upper = y * 2;
-        let lower = y * 2 + 1;
-
-        for x in 0..w {
-            let base_fg = pix[upper][x];
-            let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
-
-            let fg = color_provider.tint(base_fg, t_abs, x as i32, upper as i32);
-            let bg = color_provider.tint(base_bg, t_abs, x as i32, lower as i32);
-
-            if Some(fg) != last_fg {
-                out.push_str(&rgb(fg.0, fg.1, fg.2));
-                last_fg = Some(fg);
-            }
-
-            if Some(bg) != last_bg {
-                out.push_str(&bg_rgb(bg.0, bg.1, bg.2));
-                last_bg = Some(bg);
-            }
-
-            out.push('▀');
-        }
-
-        out.push_str(RESET);
-        last_fg = None;
-        last_bg = None;
-
-        if y < h - 1 {
-            out.push('\n');
-        }
-    }
-
-    out
-}

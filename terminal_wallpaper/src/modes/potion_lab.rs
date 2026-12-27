@@ -18,6 +18,7 @@
 use crate::color::ColorProvider;
 use crate::mode_base::{Mode, Param};
 use crate::pixel::{blank, hash, mix, scale, smoothstep, vnoise1, vnoise2, Canvas, Layer, Rgb};
+use crate::sprite::Sprite;
 use rand::rngs::ThreadRng;
 use rand::RngExt;
 use std::f64::consts::{PI, TAU};
@@ -99,13 +100,7 @@ const GHOST: &[&str] = &[
 fn sprite(c: &mut Canvas, rows: &[&str], x: f64, y: f64, k: i32, alpha: f64, ink: impl Fn(u8) -> Option<Rgb>) {
     let x0 = x.round() as i32 - rows[0].len() as i32 * k / 2;
     let y0 = y.round() as i32 - rows.len() as i32 * k;
-    for (r, row) in rows.iter().enumerate() {
-        for (i, ch) in row.bytes().enumerate() {
-            if let Some(col) = ink(ch) {
-                block(c, x0 + i as i32 * k, y0 + r as i32 * k, k, col, alpha);
-            }
-        }
-    }
+    Sprite::at(rows, x0, y0).size(k as f64).alpha(alpha).draw(c, ink);
 }
 
 fn block(c: &mut Canvas, x: i32, y: i32, k: i32, col: Rgb, a: f64) {

@@ -18,14 +18,12 @@
 // Rendering:
 //   Uses half-block RGB rendering. Each terminal row represents two pixel rows.
 
-use crate::ansi::{bg_rgb, rgb, RESET};
 use crate::color::ColorProvider;
 use crate::mode_base::Mode;
+use crate::pixel::{Pix, Rgb, blend, hash01, rows_to_text, set_blend, soft_circle};
 use rand::RngExt;
 use std::f64::consts::TAU;
 
-type Rgb = (u8, u8, u8);
-type Pix = Vec<Vec<Rgb>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -98,7 +96,6 @@ enum ParticleKind {
 
 pub struct RebirthCityMode {
     speed: f64,
-    color_provider: ColorProvider,
     time: f64,
     phase_time: f64,
     phase: Phase,
@@ -117,12 +114,11 @@ pub struct RebirthCityMode {
 }
 
 impl RebirthCityMode {
-    pub fn new(speed: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color: ColorProvider) -> Self {
         let mut rng = rand::rng();
 
         Self {
             speed,
-            color_provider,
             time: 0.0,
             phase_time: 0.0,
             phase: Phase::Growing,
@@ -483,7 +479,7 @@ impl Mode for RebirthCityMode {
         }
     }
 
-    fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
+    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
         let ph = h * 2;
@@ -522,7 +518,7 @@ impl Mode for RebirthCityMode {
             paint_flash(&mut pix, w, ph, self.flash);
         }
 
-        half_blocks(&pix, w, h, &self.color_provider, t_abs)
+        rows_to_text(&pix, w, h)
     }
 }
 
@@ -559,7 +555,7 @@ fn paint_sky(pix: &mut Pix, w: usize, ph: usize, phase: Phase, time: f64, flash:
 
     for y in 0..ph {
         let yf = y as f64 / ph.max(1) as f64;
-        let mut col = lerp(top, bottom, yf.powf(0.76));
+        let mut col = blend(top, bottom, yf.powf(0.76));
 
         let pulse = ((time * 0.16 + yf * 6.0).sin() + 1.0) * 0.5;
         col = blend(col, (255, 160, 80), flash * 0.35);
@@ -627,7 +623,7 @@ fn paint_ground(pix: &mut Pix, w: usize, ph: usize, phase: Phase, time: f64) {
         let depth = (y - ground) as f64 / (ph - ground).max(1) as f64;
         for x in 0..w {
             let shimmer = ((x as f64 * 0.18 + time * 1.4).sin() + 1.0) * 0.5;
-            let col = blend(lerp(base, deep, depth), (80, 130, 70), shimmer * 0.04);
+            let col = blend(blend(base, deep, depth), (80, 130, 70), shimmer * 0.04);
             pix[y][x] = col;
         }
     }
@@ -696,7 +692,7 @@ fn paint_roof(pix: &mut Pix, w: usize, ph: usize, b: &Building, top: i32, time: 
             }
 
             let pulse = ((time * 4.0 + b.seed).sin() + 1.0) * 0.5;
-            paint_soft_circle(pix, w, ph, cx as f64, (top - 8) as f64, 3.0, (255, 60, 90), pulse * 0.34);
+            soft_circle(1.4, pix, w, ph, cx as f64, (top - 8) as f64, 3.0, (255, 60, 90), pulse * 0.34);
         }
         Roof::Spire => {
             for i in 0..6 {
@@ -770,7 +766,7 @@ fn paint_plane(pix: &mut Pix, w: usize, ph: usize, x: f64, y: f64, time: f64) {
         set_blend(pix, w, ph, x + dx, y + 2, darken(body, 0.2), 0.9);
     }
 
-    paint_soft_circle(pix, w, ph, (x + 10) as f64, y as f64, 2.4, (255, 70, 70), light * 0.45);
+    soft_circle(1.4, pix, w, ph, (x + 10) as f64, y as f64, 2.4, (255, 70, 70), light * 0.45);
 }
 
 fn paint_blast(pix: &mut Pix, w: usize, ph: usize, x: f64, y: f64, radius: f64, flash: f64) {
@@ -778,8 +774,8 @@ fn paint_blast(pix: &mut Pix, w: usize, ph: usize, x: f64, y: f64, radius: f64, 
         return;
     }
 
-    paint_soft_circle(pix, w, ph, x, y, radius * 0.32, (255, 245, 185), 0.75 + flash * 0.3);
-    paint_soft_circle(pix, w, ph, x, y, radius * 0.70, (255, 135, 55), 0.28);
+    soft_circle(1.4, pix, w, ph, x, y, radius * 0.32, (255, 245, 185), 0.75 + flash * 0.3);
+    soft_circle(1.4, pix, w, ph, x, y, radius * 0.70, (255, 135, 55), 0.28);
     paint_ring(pix, w, ph, x, y, radius, (255, 230, 170), 0.62);
     paint_ring(pix, w, ph, x, y, radius * 0.65, (255, 100, 70), 0.32);
 }
@@ -802,16 +798,16 @@ fn paint_particle(pix: &mut Pix, w: usize, ph: usize, p: &Particle) {
             }
         }
         ParticleKind::Smoke => {
-            paint_soft_circle(pix, w, ph, p.x, p.y, 3.8 * (1.0 - fade + 0.25), p.color, fade * 0.32);
+            soft_circle(1.4, pix, w, ph, p.x, p.y, 3.8 * (1.0 - fade + 0.25), p.color, fade * 0.32);
         }
         ParticleKind::Fire => {
-            paint_soft_circle(pix, w, ph, p.x, p.y, 2.2, p.color, fade * 0.72);
+            soft_circle(1.4, pix, w, ph, p.x, p.y, 2.2, p.color, fade * 0.72);
         }
         ParticleKind::Ash => {
-            paint_soft_circle(pix, w, ph, p.x, p.y, 1.2, p.color, fade * 0.32);
+            soft_circle(1.4, pix, w, ph, p.x, p.y, 1.2, p.color, fade * 0.32);
         }
         ParticleKind::Rubble => {
-            paint_soft_circle(pix, w, ph, p.x, p.y, 1.5, p.color, fade * 0.80);
+            soft_circle(1.4, pix, w, ph, p.x, p.y, 1.5, p.color, fade * 0.80);
         }
     }
 }
@@ -849,53 +845,6 @@ fn paint_ring(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col:
     }
 }
 
-fn paint_soft_circle(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col: Rgb, power: f64) {
-    let min_x = (cx - r - 1.0).floor() as i32;
-    let max_x = (cx + r + 1.0).ceil() as i32;
-    let min_y = (cy - r - 1.0).floor() as i32;
-    let max_y = (cy + r + 1.0).ceil() as i32;
-
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            if px < 0 || px >= w as i32 || py < 0 || py >= ph as i32 {
-                continue;
-            }
-
-            let dx = px as f64 - cx;
-            let dy = py as f64 - cy;
-            let d = (dx * dx + dy * dy).sqrt();
-
-            if d <= r {
-                let a = (1.0 - d / r.max(1.0)).powf(1.4) * power;
-                pix[py as usize][px as usize] =
-                    blend(pix[py as usize][px as usize], col, a);
-            }
-        }
-    }
-}
-
-fn set_blend(pix: &mut Pix, w: usize, ph: usize, x: i32, y: i32, col: Rgb, alpha: f64) {
-    if x >= 0 && x < w as i32 && y >= 0 && y < ph as i32 {
-        pix[y as usize][x as usize] = blend(pix[y as usize][x as usize], col, alpha);
-    }
-}
-
-fn hash01(n: f64) -> f64 {
-    (n.sin() * 43758.5453123).fract().abs()
-}
-
-fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let c = |av: u8, bv: u8| (av as f64 + (bv as f64 - av as f64) * t) as u8;
-    (c(a.0, b.0), c(a.1, b.1), c(a.2, b.2))
-}
-
-fn blend(bg: Rgb, fg: Rgb, alpha: f64) -> Rgb {
-    let a = alpha.clamp(0.0, 1.0);
-    let mix = |b: u8, f: u8| (b as f64 + (f as f64 - b as f64) * a) as u8;
-    (mix(bg.0, fg.0), mix(bg.1, fg.1), mix(bg.2, fg.2))
-}
-
 fn brighten(c: Rgb, n: i32) -> Rgb {
     let b = |v: u8| (v as i32 + n).clamp(0, 255) as u8;
     (b(c.0), b(c.1), b(c.2))
@@ -910,44 +859,3 @@ fn darken(c: Rgb, f: f64) -> Rgb {
     )
 }
 
-fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_abs: f64) -> String {
-    let mut out = String::with_capacity(w * h * 24);
-
-    let mut last_fg: Option<Rgb> = None;
-    let mut last_bg: Option<Rgb> = None;
-
-    for y in 0..h {
-        let upper = y * 2;
-        let lower = y * 2 + 1;
-
-        for x in 0..w {
-            let base_fg = pix[upper][x];
-            let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
-
-            let fg = color_provider.tint(base_fg, t_abs, x as i32, upper as i32);
-            let bg = color_provider.tint(base_bg, t_abs, x as i32, lower as i32);
-
-            if Some(fg) != last_fg {
-                out.push_str(&rgb(fg.0, fg.1, fg.2));
-                last_fg = Some(fg);
-            }
-
-            if Some(bg) != last_bg {
-                out.push_str(&bg_rgb(bg.0, bg.1, bg.2));
-                last_bg = Some(bg);
-            }
-
-            out.push('▀');
-        }
-
-        out.push_str(RESET);
-        last_fg = None;
-        last_bg = None;
-
-        if y < h - 1 {
-            out.push('\n');
-        }
-    }
-
-    out
-}

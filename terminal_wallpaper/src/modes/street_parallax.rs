@@ -29,13 +29,11 @@
 // In src/modes/mod.rs:
 //   pub mod street_parallax;
 
-use crate::ansi::{bg_rgb, rgb, RESET};
 use crate::color::ColorProvider;
 use crate::mode_base::Mode;
+use crate::pixel::{Pix, Rgb, blend, in_bounds, rows_to_text, set_blend, soft_circle, soft_line};
 use rand::RngExt;
 
-type Rgb = (u8, u8, u8);
-type Pix = Vec<Vec<Rgb>>;
 
 #[derive(Clone, Copy)]
 enum SignKind {
@@ -521,7 +519,7 @@ impl Mode for StreetParallaxMode {
 
         paint_vignette(&mut pix, w, ph);
 
-        half_blocks(&pix, w, h)
+        rows_to_text(&pix, w, h)
     }
 }
 
@@ -609,7 +607,7 @@ fn paint_sky(pix: &mut Pix, w: usize, ph: usize, time: f64, rain: bool) {
 
     for y in 0..ph {
         let yf = y as f64 / ph.max(1) as f64;
-        let mut col = lerp(top, bottom, yf.powf(0.78));
+        let mut col = blend(top, bottom, yf.powf(0.78));
 
         let haze = ((time * 0.12 + yf * 7.0).sin() + 1.0) * 0.5;
         col = blend(col, (255, 110, 180), haze * 0.025);
@@ -628,8 +626,8 @@ fn paint_sky(pix: &mut Pix, w: usize, ph: usize, time: f64, rain: bool) {
     let y = ph as f64 * 0.13;
     let col = (255, 145, 210);
 
-    paint_soft_circle(pix, w, ph, x, y, 7.0, col, 0.62);
-    paint_soft_circle(pix, w, ph, x, y, 24.0, col, 0.055);
+    soft_circle(1.45, pix, w, ph, x, y, 7.0, col, 0.62);
+    soft_circle(1.45, pix, w, ph, x, y, 24.0, col, 0.055);
 }
 
 fn paint_far_glow(pix: &mut Pix, w: usize, ph: usize, time: f64) {
@@ -733,7 +731,7 @@ fn paint_sign(pix: &mut Pix, w: usize, ph: usize, left: i32, top: i32, bw: i32, 
     let pulse = ((time * 4.0).sin() + 1.0) * 0.5;
     paint_rect(pix, w, ph, sx as f64, sy as f64, 8.0, 3.0, (10, 8, 14), 0.72);
     paint_rect(pix, w, ph, sx as f64 + 1.0, sy as f64 + 1.0, 6.0, 1.0, col, 0.55 + pulse * 0.32);
-    paint_soft_circle(pix, w, ph, sx as f64 + 4.0, sy as f64 + 1.5, 7.0, col, 0.045 + pulse * 0.03);
+    soft_circle(1.45, pix, w, ph, sx as f64 + 4.0, sy as f64 + 1.5, 7.0, col, 0.045 + pulse * 0.03);
 }
 
 fn paint_elevated_tracks(pix: &mut Pix, w: usize, ph: usize, time: f64, camera: f64) {
@@ -746,7 +744,7 @@ fn paint_elevated_tracks(pix: &mut Pix, w: usize, ph: usize, time: f64, camera: 
 
     for i in 0..((w / 8) + 8) {
         let x = ((i as f64 * 8.0 - camera * 0.5) % (w as f64 + 16.0)) - 8.0;
-        draw_soft_line(pix, w, ph, x, y, x + 7.0, y + 5.0, 0.7, darken(rail_col, 0.25), 0.72);
+        soft_line(1.45, pix, w, ph, x, y, x + 7.0, y + 5.0, 0.7, darken(rail_col, 0.25), 0.72);
     }
 
     // Occasional train blur.
@@ -827,7 +825,7 @@ fn paint_vehicle(pix: &mut Pix, w: usize, ph: usize, v: &Vehicle, time: f64, rai
     let col = v.color;
     let shadow_col = (5, 5, 7);
 
-    paint_soft_circle(pix, w, ph, x + len * 0.5, y + 1.6, len * 0.55, shadow_col, 0.12);
+    soft_circle(1.45, pix, w, ph, x + len * 0.5, y + 1.6, len * 0.55, shadow_col, 0.12);
     paint_rect(pix, w, ph, x, body_y, len, height, col, 0.88);
 
     // cabin / roof
@@ -848,19 +846,19 @@ fn paint_vehicle(pix: &mut Pix, w: usize, ph: usize, v: &Vehicle, time: f64, rai
 
     // wheels
     let wheel_y = y + 0.4;
-    paint_soft_circle(pix, w, ph, x + len * 0.22, wheel_y, 2.0, (4, 4, 5), 0.9);
-    paint_soft_circle(pix, w, ph, x + len * 0.78, wheel_y, 2.0, (4, 4, 5), 0.9);
-    paint_soft_circle(pix, w, ph, x + len * 0.22, wheel_y, 0.9, (115, 115, 120), 0.6);
-    paint_soft_circle(pix, w, ph, x + len * 0.78, wheel_y, 0.9, (115, 115, 120), 0.6);
+    soft_circle(1.45, pix, w, ph, x + len * 0.22, wheel_y, 2.0, (4, 4, 5), 0.9);
+    soft_circle(1.45, pix, w, ph, x + len * 0.78, wheel_y, 2.0, (4, 4, 5), 0.9);
+    soft_circle(1.45, pix, w, ph, x + len * 0.22, wheel_y, 0.9, (115, 115, 120), 0.6);
+    soft_circle(1.45, pix, w, ph, x + len * 0.78, wheel_y, 0.9, (115, 115, 120), 0.6);
 
     // lights
     let pulse = ((time * 4.0 + v.seed).sin() + 1.0) * 0.5;
     if v.going_right {
-        paint_soft_circle(pix, w, ph, x + len + 1.0, body_y + height * 0.62, 2.2, (255, 230, 155), 0.40 + pulse * 0.10);
-        paint_soft_circle(pix, w, ph, x - 0.8, body_y + height * 0.65, 1.4, (255, 45, 45), 0.44);
+        soft_circle(1.45, pix, w, ph, x + len + 1.0, body_y + height * 0.62, 2.2, (255, 230, 155), 0.40 + pulse * 0.10);
+        soft_circle(1.45, pix, w, ph, x - 0.8, body_y + height * 0.65, 1.4, (255, 45, 45), 0.44);
     } else {
-        paint_soft_circle(pix, w, ph, x - 1.0, body_y + height * 0.62, 2.2, (255, 230, 155), 0.40 + pulse * 0.10);
-        paint_soft_circle(pix, w, ph, x + len + 0.8, body_y + height * 0.65, 1.4, (255, 45, 45), 0.44);
+        soft_circle(1.45, pix, w, ph, x - 1.0, body_y + height * 0.62, 2.2, (255, 230, 155), 0.40 + pulse * 0.10);
+        soft_circle(1.45, pix, w, ph, x + len + 0.8, body_y + height * 0.65, 1.4, (255, 45, 45), 0.44);
     }
 
     if rain {
@@ -875,7 +873,7 @@ fn paint_pedestrian(pix: &mut Pix, w: usize, ph: usize, p: &Pedestrian, _time: f
     let y = p.y.round() as i32;
     let leg = p.phase.sin().round() as i32;
 
-    paint_soft_circle(pix, w, ph, x as f64, (y - 5) as f64, 1.2, (210, 170, 130), 0.85);
+    soft_circle(1.45, pix, w, ph, x as f64, (y - 5) as f64, 1.2, (210, 170, 130), 0.85);
     paint_rect(pix, w, ph, x as f64 - 1.0, y as f64 - 4.0, 2.0, 4.0, p.color, 0.82);
 
     set_blend(pix, w, ph, x - 1, y + leg, (25, 25, 28), 0.8);
@@ -896,10 +894,10 @@ fn paint_foreground_poles(pix: &mut Pix, w: usize, ph: usize, camera: f64, time:
             set_blend(pix, w, ph, x, y, col, 0.82);
         }
 
-        draw_soft_line(pix, w, ph, x as f64, base_y - 20.0, x as f64 + 7.0, base_y - 23.0, 0.8, col, 0.9);
+        soft_line(1.45, pix, w, ph, x as f64, base_y - 20.0, x as f64 + 7.0, base_y - 23.0, 0.8, col, 0.9);
         let pulse = ((time * 2.0 + i as f64).sin() + 1.0) * 0.5;
-        paint_soft_circle(pix, w, ph, x as f64 + 8.0, base_y - 23.0, 3.0, lamp_col, 0.32 + pulse * 0.08);
-        paint_soft_circle(pix, w, ph, x as f64 + 8.0, base_y - 23.0, 10.0, lamp_col, 0.030 + pulse * 0.025);
+        soft_circle(1.45, pix, w, ph, x as f64 + 8.0, base_y - 23.0, 3.0, lamp_col, 0.32 + pulse * 0.08);
+        soft_circle(1.45, pix, w, ph, x as f64 + 8.0, base_y - 23.0, 10.0, lamp_col, 0.030 + pulse * 0.025);
     }
 }
 
@@ -921,13 +919,13 @@ fn paint_particle(pix: &mut Pix, w: usize, ph: usize, p: &Particle) {
             }
         }
         ParticleKind::Exhaust => {
-            paint_soft_circle(pix, w, ph, p.x, p.y, 3.2 * (1.0 - fade + 0.2), p.color, fade * 0.20);
+            soft_circle(1.45, pix, w, ph, p.x, p.y, 3.2 * (1.0 - fade + 0.2), p.color, fade * 0.20);
         }
         ParticleKind::Spark => {
-            paint_soft_circle(pix, w, ph, p.x, p.y, 1.2, p.color, fade * 0.55);
+            soft_circle(1.45, pix, w, ph, p.x, p.y, 1.2, p.color, fade * 0.55);
         }
         ParticleKind::Reflection => {
-            paint_soft_circle(pix, w, ph, p.x, p.y, 1.6, p.color, fade * 0.20);
+            soft_circle(1.45, pix, w, ph, p.x, p.y, 1.6, p.color, fade * 0.20);
         }
     }
 }
@@ -945,17 +943,6 @@ fn paint_vignette(pix: &mut Pix, w: usize, ph: usize) {
 
 // ── Primitive drawing ─────────────────────────────────────────────────────────
 
-fn in_bounds(w: usize, ph: usize, x: i32, y: i32) -> bool {
-    x >= 0 && y >= 0 && x < w as i32 && y < ph as i32
-}
-
-fn set_blend(pix: &mut Pix, w: usize, ph: usize, x: i32, y: i32, col: Rgb, alpha: f64) {
-    if in_bounds(w, ph, x, y) {
-        let current = pix[y as usize][x as usize];
-        pix[y as usize][x as usize] = blend(current, col, alpha);
-    }
-}
-
 fn paint_rect(pix: &mut Pix, w: usize, ph: usize, x: f64, y: f64, rw: f64, rh: f64, col: Rgb, power: f64) {
     let min_x = x.floor() as i32;
     let max_x = (x + rw).ceil() as i32;
@@ -972,67 +959,6 @@ fn paint_rect(pix: &mut Pix, w: usize, ph: usize, x: f64, y: f64, rw: f64, rh: f
     }
 }
 
-fn paint_soft_circle(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col: Rgb, power: f64) {
-    let min_x = (cx - r - 1.0).floor() as i32;
-    let max_x = (cx + r + 1.0).ceil() as i32;
-    let min_y = (cy - r - 1.0).floor() as i32;
-    let max_y = (cy + r + 1.0).ceil() as i32;
-
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            if !in_bounds(w, ph, px, py) {
-                continue;
-            }
-
-            let dx = px as f64 - cx;
-            let dy = py as f64 - cy;
-            let d = (dx * dx + dy * dy).sqrt();
-
-            if d <= r {
-                let a = (1.0 - d / r.max(1.0)).powf(1.45) * power;
-                pix[py as usize][px as usize] =
-                    blend(pix[py as usize][px as usize], col, a);
-            }
-        }
-    }
-}
-
-fn draw_soft_line(
-    pix: &mut Pix,
-    w: usize,
-    ph: usize,
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-    radius: f64,
-    col: Rgb,
-    power: f64,
-) {
-    let dx = x2 - x1;
-    let dy = y2 - y1;
-    let steps = (dx.abs().max(dy.abs()) as usize + 1).max(1);
-
-    for i in 0..=steps {
-        let t = i as f64 / steps as f64;
-        let x = x1 + dx * t;
-        let y = y1 + dy * t;
-        paint_soft_circle(pix, w, ph, x, y, radius, col, power);
-    }
-}
-
-fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let c = |av: u8, bv: u8| (av as f64 + (bv as f64 - av as f64) * t) as u8;
-    (c(a.0, b.0), c(a.1, b.1), c(a.2, b.2))
-}
-
-fn blend(bg: Rgb, fg: Rgb, alpha: f64) -> Rgb {
-    let a = alpha.clamp(0.0, 1.0);
-    let mix = |b: u8, f: u8| (b as f64 + (f as f64 - b as f64) * a) as u8;
-    (mix(bg.0, fg.0), mix(bg.1, fg.1), mix(bg.2, fg.2))
-}
-
 fn brighten(c: Rgb, n: i32) -> Rgb {
     let b = |v: u8| (v as i32 + n).clamp(0, 255) as u8;
     (b(c.0), b(c.1), b(c.2))
@@ -1047,44 +973,3 @@ fn darken(c: Rgb, f: f64) -> Rgb {
     )
 }
 
-fn half_blocks(pix: &Pix, w: usize, h: usize) -> String {
-    let mut out = String::with_capacity(w * h * 24);
-
-    let mut last_fg: Option<Rgb> = None;
-    let mut last_bg: Option<Rgb> = None;
-
-    for y in 0..h {
-        let upper = y * 2;
-        let lower = y * 2 + 1;
-
-        for x in 0..w {
-            let base_fg = pix[upper][x];
-            let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
-
-            let fg = base_fg;
-            let bg = base_bg;
-
-            if Some(fg) != last_fg {
-                out.push_str(&rgb(fg.0, fg.1, fg.2));
-                last_fg = Some(fg);
-            }
-
-            if Some(bg) != last_bg {
-                out.push_str(&bg_rgb(bg.0, bg.1, bg.2));
-                last_bg = Some(bg);
-            }
-
-            out.push('▀');
-        }
-
-        out.push_str(RESET);
-        last_fg = None;
-        last_bg = None;
-
-        if y < h - 1 {
-            out.push('\n');
-        }
-    }
-
-    out
-}

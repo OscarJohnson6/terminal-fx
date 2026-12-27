@@ -23,15 +23,17 @@
 
 use wasm_bindgen::prelude::*;
 
-mod ansi;
+// The public ones are what the terminal program (main.rs) uses.
+pub mod ansi;
 mod canvas;
-mod color;
+pub mod color;
 mod fire;
 mod leaf;
-mod mode_base;
-mod mode_registry;
+pub mod mode_base;
+pub mod mode_registry;
 mod modes;
 mod pixel;
+mod sprite;
 mod term_grid;
 mod upscale;
 

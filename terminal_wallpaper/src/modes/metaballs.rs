@@ -4,9 +4,9 @@
 // pixel. Above THRESHOLD, pixel is inside a blob, shaded as a dome (lit from
 // the upper left with a round highlight). Hue slowly rotates with t_abs.
 
-use crate::ansi::RESET;
 use crate::color::ColorProvider;
 use crate::mode_base::Mode;
+use crate::pixel::rows_to_text;
 use rand::RngExt;
 use std::f64::consts::TAU;
 
@@ -73,8 +73,8 @@ impl Mode for MetaballsMode {
         for b in &mut self.balls {
             b.x += b.vx * dt;
             b.y += b.vy * dt;
-            if b.x < b.r       || b.x > w  as f64 - b.r { b.vx = -b.vx; b.x = b.x.clamp(b.r,       w  as f64 - b.r); }
-            if b.y < b.r || b.y > ph as f64 - b.r { b.vy = -b.vy; b.y = b.y.clamp(b.r, ph as f64 - b.r); }
+            if b.x < b.r       || b.x > w  as f64 - b.r { b.vx = -b.vx; b.x = b.x.max(b.r).min(w as f64 - b.r); }
+            if b.y < b.r || b.y > ph as f64 - b.r { b.vy = -b.vy; b.y = b.y.max(b.r).min(ph as f64 - b.r); }
         }
     }
 
@@ -83,22 +83,7 @@ impl Mode for MetaballsMode {
         let h  = height as usize;
         let ph = h * 2;
 
-        let pix = self.build_pixel_grid(w, ph, t_abs);
-
-        let mut out = String::with_capacity(w * h * 44);
-        for row in 0..h {
-            for col in 0..w {
-                let (ur, ug, ub) = pix[row * 2][col];
-                let (lr, lg, lb) = if row * 2 + 1 < ph { pix[row * 2 + 1][col] } else { (0, 0, 0) };
-                out.push_str(&format!(
-                    "\x1b[38;2;{};{};{}m\x1b[48;2;{};{};{}m\u{2580}",
-                    ur, ug, ub, lr, lg, lb,
-                ));
-            }
-            out.push_str(RESET);
-            if row < h - 1 { out.push('\n'); }
-        }
-        out
+        rows_to_text(&self.build_pixel_grid(w, ph, t_abs), w, h)
     }
 }
 
@@ -177,9 +162,4 @@ impl MetaballsMode {
         }
         pix
     }
-
-    //
-    // Called by CanvasEngine each frame instead of render() -> String.
-    // The existing terminal render() is unchanged — this is additive.
-
 }

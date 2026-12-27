@@ -24,8 +24,8 @@ use crossterm::{
     },
 };
 
-use crate::ansi::RESET;
-use crate::color::ColorMode;
+use terminal_fx::ansi::RESET;
+use terminal_fx::color::ColorMode;
 
 // ── Style ────────────────────────────────────────────────────────────────────
 

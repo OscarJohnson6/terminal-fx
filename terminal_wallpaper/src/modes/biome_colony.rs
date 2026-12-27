@@ -10,14 +10,12 @@
 //
 // This is intentionally weird/organic, like a little terminal ant-farm planet.
 
-use crate::ansi::{bg_rgb, rgb, RESET};
 use crate::color::ColorProvider;
 use crate::mode_base::Mode;
+use crate::pixel::{Pix, Rgb, blend, hash01, rows_to_text, set_blend};
 use rand::RngExt;
 use std::f64::consts::TAU;
 
-type Rgb = (u8, u8, u8);
-type Pix = Vec<Vec<Rgb>>;
 
 #[derive(Clone, Copy)]
 struct Firefly {
@@ -56,7 +54,6 @@ struct RainDrop {
 
 pub struct BiomeColonyMode {
     speed: f64,
-    color_provider: ColorProvider,
     time: f64,
     terrain_seed: f64,
     fireflies: Vec<Firefly>,
@@ -66,7 +63,7 @@ pub struct BiomeColonyMode {
 }
 
 impl BiomeColonyMode {
-    pub fn new(speed: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed: f64, _color: ColorProvider) -> Self {
         let mut rng = rand::rng();
 
         let fireflies = (0..48)
@@ -110,7 +107,6 @@ impl BiomeColonyMode {
 
         Self {
             speed,
-            color_provider,
             time: 0.0,
             terrain_seed: rng.random_range(0.0..1000.0),
             fireflies,
@@ -178,7 +174,7 @@ impl Mode for BiomeColonyMode {
         }
     }
 
-    fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
+    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
         let ph = h * 2;
@@ -210,18 +206,8 @@ impl Mode for BiomeColonyMode {
 
         paint_rain(&mut pix, w, ph, &self.rain, self.time);
 
-        half_blocks(&pix, w, h, &self.color_provider, t_abs)
+        rows_to_text(&pix, w, h)
     }
-}
-
-fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let c = |av: u8, bv: u8| (av as f64 + (bv as f64 - av as f64) * t) as u8;
-    (c(a.0, b.0), c(a.1, b.1), c(a.2, b.2))
-}
-
-fn blend(bg: Rgb, fg: Rgb, alpha: f64) -> Rgb {
-    lerp(bg, fg, alpha.clamp(0.0, 1.0))
 }
 
 fn brighten(c: Rgb, n: i32) -> Rgb {
@@ -236,10 +222,6 @@ fn darken(c: Rgb, f: f64) -> Rgb {
         (c.1 as f64 * s) as u8,
         (c.2 as f64 * s) as u8,
     )
-}
-
-fn hash01(n: f64) -> f64 {
-    (n.sin() * 43758.5453123).fract().abs()
 }
 
 fn fbm(x: f64, seed: f64) -> f64 {
@@ -270,12 +252,12 @@ fn terrain_height(x: usize, w: usize, ph: usize, seed: f64, time: f64) -> usize 
 
 fn paint_sky(pix: &mut Pix, w: usize, ph: usize, time: f64) {
     let storm = rain_strength(time);
-    let top = lerp((7, 15, 28), (10, 12, 20), storm);
-    let bottom = lerp((32, 58, 48), (28, 36, 44), storm);
+    let top = blend((7, 15, 28), (10, 12, 20), storm);
+    let bottom = blend((32, 58, 48), (28, 36, 44), storm);
 
     for y in 0..ph {
         let yf = y as f64 / ph.max(1) as f64;
-        let mut col = lerp(top, bottom, yf.powf(0.75));
+        let mut col = blend(top, bottom, yf.powf(0.75));
 
         let pulse = ((time * 0.18 + yf * 6.0).sin() + 1.0) * 0.5;
         col = blend(col, (28, 80, 62), pulse * 0.05);
@@ -326,9 +308,9 @@ fn paint_terrain_column(pix: &mut Pix, x: usize, ground: usize, ph: usize, time:
     for y in ground..ph {
         let depth = (y - ground) as f64 / (ph - ground).max(1) as f64;
         let mut col = if depth < 0.12 {
-            lerp(grass, soil, depth / 0.12)
+            blend(grass, soil, depth / 0.12)
         } else {
-            lerp(soil, deep, ((depth - 0.12) / 0.88).powf(0.75))
+            blend(soil, deep, ((depth - 0.12) / 0.88).powf(0.75))
         };
 
         if depth < 0.05 {
@@ -359,7 +341,7 @@ fn paint_water_column(pix: &mut Pix, x: usize, ground: usize, ph: usize, time: f
     if ground > pool_level {
         for y in pool_level..ground {
             let shimmer = ((x as f64 * 0.42 + y as f64 * 0.19 + time * 4.0).sin() + 1.0) * 0.5;
-            let col = lerp((20, 75, 92), (85, 210, 195), shimmer);
+            let col = blend((20, 75, 92), (85, 210, 195), shimmer);
             pix[y][x] = blend(pix[y][x], col, 0.72);
         }
     }
@@ -370,7 +352,7 @@ fn paint_crystals_column(pix: &mut Pix, x: usize, ground: usize, ph: usize, seed
         let h = hash01((x / 3) as f64 * 12.1 + (y / 5) as f64 * 8.3 + seed);
         if h > 0.985 {
             let pulse = ((time * 2.5 + h * TAU).sin() + 1.0) * 0.5;
-            let col = lerp((80, 90, 180), (190, 120, 255), pulse);
+            let col = blend((80, 90, 180), (190, 120, 255), pulse);
 
             for dy in -2..=2 {
                 set_blend(pix, x + 1, ph, x as i32, y as i32 + dy, col, 0.80 - dy.abs() as f64 * 0.12);
@@ -384,7 +366,7 @@ fn paint_spore(pix: &mut Pix, w: usize, ph: usize, spore: &Spore, time: f64) {
     let y = spore.y.round() as i32;
 
     let pulse = ((time * 1.6 + spore.phase).sin() + 1.0) * 0.5;
-    let col = lerp((60, 130, 80), (165, 255, 150), pulse);
+    let col = blend((60, 130, 80), (165, 255, 150), pulse);
 
     set_blend(pix, w, ph, x, y, col, 0.16 + pulse * 0.22);
 }
@@ -394,7 +376,7 @@ fn paint_firefly(pix: &mut Pix, w: usize, ph: usize, fly: &Firefly, time: f64) {
     let y = (fly.y + (time * 1.7 + fly.phase).sin() * 3.0).round() as i32;
 
     let pulse = ((time * 5.0 + fly.phase + fly.seed).sin() + 1.0) * 0.5;
-    let col = lerp((120, 160, 70), (240, 255, 95), pulse);
+    let col = blend((120, 160, 70), (240, 255, 95), pulse);
 
     paint_glow(pix, w, ph, x, y, 3, col, 0.12 + pulse * 0.45);
 }
@@ -409,7 +391,7 @@ fn paint_creature(pix: &mut Pix, w: usize, ph: usize, creature: &Creature, seed:
     let y = ground - 2;
 
     let mood = ((time * 1.8 + creature.mood_phase).sin() + 1.0) * 0.5;
-    let body = lerp((110, 170, 120), (185, 230, 150), mood);
+    let body = blend((110, 170, 120), (185, 230, 150), mood);
 
     paint_glow(pix, w, ph, x, y, 3, body, 0.12);
 
@@ -471,50 +453,3 @@ fn paint_glow(pix: &mut Pix, w: usize, ph: usize, cx: i32, cy: i32, r: i32, col:
     }
 }
 
-fn set_blend(pix: &mut Pix, w: usize, ph: usize, x: i32, y: i32, col: Rgb, alpha: f64) {
-    if x >= 0 && x < w as i32 && y >= 0 && y < ph as i32 {
-        pix[y as usize][x as usize] = blend(pix[y as usize][x as usize], col, alpha);
-    }
-}
-
-fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_abs: f64) -> String {
-    let mut out = String::with_capacity(w * h * 24);
-
-    let mut last_fg: Option<Rgb> = None;
-    let mut last_bg: Option<Rgb> = None;
-
-    for y in 0..h {
-        let upper = y * 2;
-        let lower = y * 2 + 1;
-
-        for x in 0..w {
-            let base_fg = pix[upper][x];
-            let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
-
-            let fg = color_provider.tint(base_fg, t_abs, x as i32, upper as i32);
-            let bg = color_provider.tint(base_bg, t_abs, x as i32, lower as i32);
-
-            if Some(fg) != last_fg {
-                out.push_str(&rgb(fg.0, fg.1, fg.2));
-                last_fg = Some(fg);
-            }
-
-            if Some(bg) != last_bg {
-                out.push_str(&bg_rgb(bg.0, bg.1, bg.2));
-                last_bg = Some(bg);
-            }
-
-            out.push('▀');
-        }
-
-        out.push_str(RESET);
-        last_fg = None;
-        last_bg = None;
-
-        if y < h - 1 {
-            out.push('\n');
-        }
-    }
-
-    out
-}

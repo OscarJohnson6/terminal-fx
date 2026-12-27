@@ -21,8 +21,7 @@ pub const HOME: &str = "\x1b[H";
 /// Reset all SGR attributes (colour, bold, dim, etc.) to defaults.
 pub const RESET: &str = "\x1b[0m";
 
-/// SGR "dim" / decreased intensity. Some terminals render this as a
-/// faint version of the current foreground colour.
+/// Fainter text.
 pub const DIM: &str = "\x1b[2m";
 
 // ── Synchronized Output (DEC private mode 2026) ────────────────────
@@ -46,14 +45,6 @@ pub const SYNC_END: &str = "\x1b[?2026l";
 
 // ── Frame-rate utilities ────────────────────────────────────────────
 
-/// Default target frame rate for modes that don't specify their own.
-pub const FPS: u32 = 60;
-
-/// Frame duration for the default FPS.
-pub fn frame_duration() -> std::time::Duration {
-    frame_duration_for_fps(FPS)
-}
-
 /// Frame duration for an explicit FPS value, clamped to [1, 240]
 /// to avoid divide-by-zero and absurd target rates.
 pub fn frame_duration_for_fps(fps: u32) -> std::time::Duration {
@@ -66,11 +57,6 @@ pub fn frame_duration_for_fps(fps: u32) -> std::time::Duration {
 /// Build a 24-bit foreground SGR sequence: `\x1b[38;2;r;g;bm`.
 pub fn rgb(r: u8, g: u8, b: u8) -> String {
     format!("\x1b[38;2;{};{};{}m", r, g, b)
-}
-
-/// Build a 24-bit background SGR sequence: `\x1b[48;2;r;g;bm`.
-pub fn bg_rgb(r: u8, g: u8, b: u8) -> String {
-    format!("\x1b[48;2;{};{};{}m", r, g, b)
 }
 
 // ── Platform setup ──────────────────────────────────────────────────

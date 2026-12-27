@@ -14,14 +14,9 @@
 // Dark things stay dark and bright things stay bright, so contrast is
 // kept; only the hue changes. Strength 0 (or theme Natural) leaves the
 // mode's own colours untouched.
-//
-// The Ocean / Sunset / Matrix / Rainbow arms still found inside some
-// modes are from before grading existed; modes are now always built
-// with `Natural`, so only their Natural arms run.
 
 use crate::ansi::rgb;
-
-pub type Rgb = (u8, u8, u8);
+use crate::pixel::{mix, Rgb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorMode {
@@ -46,24 +41,18 @@ impl ColorMode {
     }
 }
 
+/// A rainbow cycle, for the text modes that have no colours of their own.
 #[derive(Debug, Clone, Copy)]
 pub struct ColorProvider {
-    pub mode: ColorMode,
     pub speed: f64,
 }
 
 impl ColorProvider {
-    pub fn new(mode: ColorMode, speed: f64) -> Self {
-        Self { mode, speed }
-    }
-
-    /// What every mode is built with: its own colours, no theme.
     pub fn natural(speed: f64) -> Self {
-        Self::new(ColorMode::Natural, speed)
+        Self { speed }
     }
 
-    /// A cycling accent colour, for modes that have no colours of their
-    /// own. Natural uses the rainbow cycle these modes were designed with.
+    /// The colour at time `t` for position `x`, as an escape code.
     pub fn get(&self, t: f64, x: i32) -> String {
         let (r, g, b) = self.get_rgb(t, x);
         rgb(r, g, b)
@@ -71,28 +60,8 @@ impl ColorProvider {
 
     /// The same colour as numbers.
     pub fn get_rgb(&self, t: f64, x: i32) -> Rgb {
-        match self.mode {
-            ColorMode::Natural | ColorMode::Rainbow => {
-                let r = ((t * self.speed + x as f64 * 0.1).sin() * 127.0 + 128.0) as u8;
-                let g = ((t * self.speed + x as f64 * 0.1 + 2.0).sin() * 127.0 + 128.0) as u8;
-                let b = ((t * self.speed + x as f64 * 0.1 + 4.0).sin() * 127.0 + 128.0) as u8;
-                (r, g, b)
-            }
-            ColorMode::Ocean => self.lerp_color(t, x, (0, 20, 100), (64, 224, 208)),
-            ColorMode::Sunset => self.lerp_color(t, x, (100, 60, 40), (255, 120, 80)),
-            ColorMode::Matrix => (0, 255, 70),
-        }
-    }
-
-    fn lerp_color(&self, t: f64, x: i32, low: Rgb, high: Rgb) -> Rgb {
-        let factor = ((t * self.speed + x as f64 * 0.05).sin() + 1.0) / 2.0;
-        mix(low, high, factor)
-    }
-
-    /// Per-mode tint hook. Themes are applied by `Grade` now, so this
-    /// returns the colour unchanged.
-    pub fn tint(&self, base: Rgb, _t: f64, _x: i32, _y: i32) -> Rgb {
-        base
+        let wave = |shift: f64| ((t * self.speed + x as f64 * 0.1 + shift).sin() * 127.0 + 128.0) as u8;
+        (wave(0.0), wave(2.0), wave(4.0))
     }
 }
 
@@ -229,11 +198,6 @@ fn ramp(stops: &[Rgb], t: f64) -> Rgb {
     let p = t.clamp(0.0, 1.0) * n as f64;
     let i = (p.floor() as usize).min(n - 1);
     mix(stops[i], stops[i + 1], p - i as f64)
-}
-
-fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let l = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * t).round().clamp(0.0, 255.0) as u8;
-    (l(a.0, b.0), l(a.1, b.1), l(a.2, b.2))
 }
 
 #[cfg(test)]

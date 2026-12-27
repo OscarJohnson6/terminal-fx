@@ -28,6 +28,7 @@ use crate::pixel::{
     blank, cycle_phase, drift_clouds, hash, light_at, make_clouds, mix, paint_clouds, paint_day_sky, paint_night_stars, scale, smoothstep, vnoise1,
     vnoise2, Canvas, Cloud, Layer, Light, Rgb, CYCLE_TIMES,
 };
+use crate::sprite::Sprite;
 use rand::rngs::ThreadRng;
 use rand::RngExt;
 use std::f64::consts::{PI, TAU};
@@ -1365,19 +1366,7 @@ const PECKING: &[&str] = &["bb.", ".bk", "..n"];
 
 /// Draw letters as pixels: centred on x, standing on y, scaled by `f`.
 fn sprite(c: &mut Canvas, rows: &[&str], x: f64, y: f64, f: f64, face: f64, col: impl Fn(u8) -> Option<Rgb>) {
-    let (sw, sh) = (rows[0].len() as f64, rows.len() as f64);
-    let (w, h) = ((sw * f).round().max(1.0) as i32, (sh * f).round().max(1.0) as i32);
-    let (x0, y0) = ((x - w as f64 / 2.0).round() as i32, y.round() as i32 - h + 1);
-    for py in 0..h {
-        let row = rows[((py as f64 + 0.5) / h as f64 * sh) as usize % rows.len()].as_bytes();
-        for px in 0..w {
-            let sx = ((px as f64 + 0.5) / w as f64 * sw) as usize;
-            let sx = if face < 0.0 { row.len() - 1 - sx.min(row.len() - 1) } else { sx.min(row.len() - 1) };
-            if let Some(k) = col(row[sx]) {
-                c.set(x0 + px, y0 + py, k);
-            }
-        }
-    }
+    Sprite::standing(rows, x, y, f).flip(face < 0.0).draw(c, col);
 }
 
 /// Coat colours: body `b`, dark `d`, light `w`, legs `l`, and so on.

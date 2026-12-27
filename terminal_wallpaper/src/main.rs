@@ -23,16 +23,7 @@
 //   the animation and the help HUD. See run_mode_live() for details.
 // ===================================================================
 
-mod ansi;
-mod color;
 mod menu;
-mod fire;
-mod leaf;
-mod mode_base;
-mod mode_registry;
-mod modes;
-mod pixel;
-mod canvas;
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
@@ -47,9 +38,10 @@ use crossterm::{
     },
 };
 
-use color::{ColorMode, ColorProvider, Grade};
-use mode_base::Mode;
-use mode_registry::{find_mode, menu_entries, ModeEntry, MODES};
+use terminal_fx::ansi;
+use terminal_fx::color::{self, ColorMode, ColorProvider, Grade};
+use terminal_fx::mode_base::Mode;
+use terminal_fx::mode_registry::{find_mode, ModeEntry, MODES};
 
 // ── CLI configuration ──────────────────────────────────────────────
 
@@ -250,7 +242,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         restore_menu_screen(&mut stdout)?;
 
-        let entries = menu_entries();
+        let entries: Vec<_> = MODES.iter().map(|e| (e.id, e.name, e.desc)).collect();
         let mode_name = match menu::ask_mode(&entries) {
             Some(m) => m,
             None => break,

@@ -24,14 +24,12 @@
 //   - sparks
 //   - subtle floor shimmer
 
-use crate::ansi::{bg_rgb, rgb, RESET};
 use crate::color::ColorProvider;
 use crate::mode_base::{Mode, Param};
+use crate::pixel::{Pix, Rgb, blend, rows_to_text, soft_circle};
 use rand::RngExt;
 use std::f64::consts::TAU;
 
-type Rgb = (u8, u8, u8);
-type Pix = Vec<Vec<Rgb>>;
 
 #[derive(Clone, Debug)]
 struct Ball {
@@ -41,7 +39,6 @@ struct Ball {
     vy: f64,
     radius: f64,
     mass: f64,
-    seed: i32,
     hue_seed: f64,
     spin: f64,
     trail: Vec<(f64, f64, f64)>, // x, y, age
@@ -73,7 +70,6 @@ struct ImpactRing {
 
 pub struct BounceMode {
     speed_factor: f64,
-    color_provider: ColorProvider,
     balls: Vec<Ball>,
     /// A popped ball and the seconds until it shoots back in.
     waiting: Option<(Ball, f64)>,
@@ -108,14 +104,13 @@ const RELAUNCH_DELAY: f64 = 0.8;
 const RELAUNCH_GAP: f64 = 2.5;
 
 impl BounceMode {
-    pub fn new(speed_factor: f64, color_provider: ColorProvider) -> Self {
+    pub fn new(speed_factor: f64, _color: ColorProvider) -> Self {
         // sqrt/log-like scaling:
         // Higher speed setting makes gravity stronger, but not linearly insane.
         let speed_scale = speed_factor.max(0.25).sqrt();
 
         Self {
             speed_factor,
-            color_provider,
             balls: Vec::new(),
             waiting: None,
             relaunch_rest: 0.0,
@@ -185,7 +180,6 @@ impl BounceMode {
                 vy: dir.sin() * initial_speed - rng.random_range(4.0..12.0),
                 radius,
                 mass,
-                seed: rng.random_range(0..10000),
                 hue_seed: rng.random_range(0.0..TAU),
                 spin: rng.random_range(-2.0..2.0),
                 trail: Vec::with_capacity(22),
@@ -641,7 +635,7 @@ impl Mode for BounceMode {
         }
     }
 
-    fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
+    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
         let ph = h * 2;
@@ -669,7 +663,7 @@ impl Mode for BounceMode {
             paint_spark(&mut pix, w, ph, s);
         }
 
-        half_blocks(&pix, w, h, &self.color_provider, t_abs)
+        rows_to_text(&pix, w, h)
     }
 }
 
@@ -680,7 +674,7 @@ fn paint_background(pix: &mut Pix, w: usize, ph: usize, time: f64) {
         let yf = y as f64 / ph.max(1) as f64;
         let top = (5, 8, 24);
         let bottom = (18, 12, 34);
-        let mut col = lerp(top, bottom, yf.powf(0.85));
+        let mut col = blend(top, bottom, yf.powf(0.85));
 
         let pulse = ((time * 0.9 + yf * 7.0).sin() + 1.0) * 0.5;
         col = blend(col, (25, 35, 70), pulse * 0.045);
@@ -697,7 +691,7 @@ fn paint_floor(pix: &mut Pix, w: usize, ph: usize, time: f64) {
     for y in floor_y..ph {
         for x in 0..w {
             let shimmer = ((x as f64 * 0.21 + time * 2.4).sin() + 1.0) * 0.5;
-            let col = lerp((28, 25, 42), (55, 45, 75), shimmer);
+            let col = blend((28, 25, 42), (55, 45, 75), shimmer);
             pix[y][x] = blend(pix[y][x], col, 0.58);
         }
     }
@@ -720,12 +714,12 @@ fn paint_trail(pix: &mut Pix, w: usize, ph: usize, b: &Ball, col: Rgb) {
         }
 
         let r = (b.radius * (0.58 + fade * 0.28)).max(1.5);
-        paint_soft_circle(pix, w, ph, x, y, r, col, alpha);
+        soft_circle(1.35, pix, w, ph, x, y, r, col, alpha);
     }
 }
 
 fn paint_ball(pix: &mut Pix, w: usize, ph: usize, b: &Ball, col: Rgb, time: f64) {
-    paint_soft_circle(pix, w, ph, b.x, b.y, b.radius + 2.0, col, 0.12);
+    soft_circle(1.35, pix, w, ph, b.x, b.y, b.radius + 2.0, col, 0.12);
 
     let r = b.radius.ceil() as i32;
     let cx = b.x.round() as i32;
@@ -760,8 +754,7 @@ fn paint_ball(pix: &mut Pix, w: usize, ph: usize, b: &Ball, col: Rgb, time: f64)
 
     let hx = cx - (b.radius * 0.35) as i32;
     let hy = cy - (b.radius * 0.45) as i32;
-    paint_soft_circle(
-        pix,
+    soft_circle(1.35, pix,
         w,
         ph,
         hx as f64,
@@ -774,7 +767,7 @@ fn paint_ball(pix: &mut Pix, w: usize, ph: usize, b: &Ball, col: Rgb, time: f64)
 
 fn paint_spark(pix: &mut Pix, w: usize, ph: usize, s: &Spark) {
     let fade = (s.life / s.max_life).clamp(0.0, 1.0);
-    paint_soft_circle(pix, w, ph, s.x, s.y, 1.4, s.color, fade * 0.75);
+    soft_circle(1.35, pix, w, ph, s.x, s.y, 1.4, s.color, fade * 0.75);
 }
 
 fn paint_ring(pix: &mut Pix, w: usize, ph: usize, ring: &ImpactRing) {
@@ -804,85 +797,6 @@ fn paint_ring(pix: &mut Pix, w: usize, ph: usize, ring: &ImpactRing) {
             }
         }
     }
-}
-
-fn paint_soft_circle(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col: Rgb, power: f64) {
-    let min_x = (cx - r - 1.0).floor() as i32;
-    let max_x = (cx + r + 1.0).ceil() as i32;
-    let min_y = (cy - r - 1.0).floor() as i32;
-    let max_y = (cy + r + 1.0).ceil() as i32;
-
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            if px < 0 || px >= w as i32 || py < 0 || py >= ph as i32 {
-                continue;
-            }
-
-            let dx = px as f64 - cx;
-            let dy = py as f64 - cy;
-            let d = (dx * dx + dy * dy).sqrt();
-
-            if d <= r {
-                let a = (1.0 - d / r.max(1.0)).powf(1.35) * power;
-                pix[py as usize][px as usize] =
-                    blend(pix[py as usize][px as usize], col, a);
-            }
-        }
-    }
-}
-
-fn lerp(a: Rgb, b: Rgb, t: f64) -> Rgb {
-    let t = t.clamp(0.0, 1.0);
-    let c = |av: u8, bv: u8| (av as f64 + (bv as f64 - av as f64) * t) as u8;
-    (c(a.0, b.0), c(a.1, b.1), c(a.2, b.2))
-}
-
-fn blend(bg: Rgb, fg: Rgb, alpha: f64) -> Rgb {
-    let a = alpha.clamp(0.0, 1.0);
-    let mix = |b: u8, f: u8| (b as f64 + (f as f64 - b as f64) * a) as u8;
-    (mix(bg.0, fg.0), mix(bg.1, fg.1), mix(bg.2, fg.2))
-}
-
-fn half_blocks(pix: &Pix, w: usize, h: usize, color_provider: &ColorProvider, t_abs: f64) -> String {
-    let mut out = String::with_capacity(w * h * 24);
-
-    let mut last_fg: Option<Rgb> = None;
-    let mut last_bg: Option<Rgb> = None;
-
-    for y in 0..h {
-        let upper = y * 2;
-        let lower = y * 2 + 1;
-
-        for x in 0..w {
-            let base_fg = pix[upper][x];
-            let base_bg = if lower < pix.len() { pix[lower][x] } else { (0, 0, 0) };
-
-            let fg = color_provider.tint(base_fg, t_abs, x as i32, upper as i32);
-            let bg = color_provider.tint(base_bg, t_abs, x as i32, lower as i32);
-
-            if Some(fg) != last_fg {
-                out.push_str(&rgb(fg.0, fg.1, fg.2));
-                last_fg = Some(fg);
-            }
-
-            if Some(bg) != last_bg {
-                out.push_str(&bg_rgb(bg.0, bg.1, bg.2));
-                last_bg = Some(bg);
-            }
-
-            out.push('▀');
-        }
-
-        out.push_str(RESET);
-        last_fg = None;
-        last_bg = None;
-
-        if y < h - 1 {
-            out.push('\n');
-        }
-    }
-
-    out
 }
 
 impl BounceMode {

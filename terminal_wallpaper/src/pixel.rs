@@ -17,6 +17,9 @@ use rand::RngExt;
 use std::fmt::Write;
 
 pub type Rgb = (u8, u8, u8);
+/// A frame as rows of pixels, `pix[y][x]`. Older modes draw on this;
+/// newer ones use `Canvas`.
+pub type Pix = Vec<Vec<Rgb>>;
 
 pub const TIMES: &[&str] = &["Day", "Sunset", "Night"];
 
@@ -119,24 +122,37 @@ impl Canvas {
         Canvas { w, h, pix }
     }
 
-    /// The frame as terminal text: one '▀' per cell, top pixel as the
-    /// foreground colour and bottom pixel as the background.
+    /// The frame as terminal text.
     pub fn to_half_blocks(&self) -> String {
-        let rows = self.h / 2;
-        let mut out = String::with_capacity(self.w * rows * 40);
-        for r in 0..rows {
-            for c in 0..self.w {
-                let a = self.pix[(r * 2) * self.w + c];
-                let b = self.pix[(r * 2 + 1) * self.w + c];
-                let _ = write!(out, "\x1b[38;2;{};{};{}m\x1b[48;2;{};{};{}m\u{2580}", a.0, a.1, a.2, b.0, b.1, b.2);
-            }
-            out.push_str(RESET);
-            if r + 1 < rows {
-                out.push('\n');
-            }
-        }
-        out
+        half_blocks(self.w, self.h / 2, |x, y| self.pix[y * self.w + x])
     }
+}
+
+/// Pixels as terminal text: one '▀' per cell, the top pixel as its text
+/// colour and the bottom one as its background. A colour is only written
+/// when it changes, which keeps the text short.
+fn half_blocks(w: usize, rows: usize, at: impl Fn(usize, usize) -> Rgb) -> String {
+    let mut out = String::with_capacity(w * rows * 24);
+    for r in 0..rows {
+        let (mut fg, mut bg) = (None, None);
+        for x in 0..w {
+            let (a, b) = (at(x, r * 2), at(x, r * 2 + 1));
+            if fg != Some(a) {
+                let _ = write!(out, "\x1b[38;2;{};{};{}m", a.0, a.1, a.2);
+                fg = Some(a);
+            }
+            if bg != Some(b) {
+                let _ = write!(out, "\x1b[48;2;{};{};{}m", b.0, b.1, b.2);
+                bg = Some(b);
+            }
+            out.push('\u{2580}');
+        }
+        out.push_str(RESET);
+        if r + 1 < rows {
+            out.push('\n');
+        }
+    }
+    out
 }
 
 /// A blank grid of spaces, for frames before the scene is ready.
@@ -149,6 +165,46 @@ pub fn blank(cols: usize, rows: usize) -> String {
         }
     }
     out
+}
+
+// ── Drawing on rows of pixels ───────────────────────────────────────
+
+pub fn rows_to_text(pix: &Pix, w: usize, h: usize) -> String {
+    half_blocks(w, h, |x, y| pix[y][x])
+}
+
+pub fn in_bounds(w: usize, h: usize, x: i32, y: i32) -> bool {
+    x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h
+}
+
+pub fn set_blend(pix: &mut Pix, w: usize, ph: usize, x: i32, y: i32, col: Rgb, alpha: f64) {
+    if in_bounds(w, ph, x, y) {
+        let p = &mut pix[y as usize][x as usize];
+        *p = blend(*p, col, alpha);
+    }
+}
+
+/// A round glow, strongest in the middle. A bigger `fall` fades faster.
+pub fn soft_circle(fall: f64, pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col: Rgb, power: f64) {
+    for y in (cy - r - 1.0).floor() as i32..=(cy + r + 1.0).ceil() as i32 {
+        for x in (cx - r - 1.0).floor() as i32..=(cx + r + 1.0).ceil() as i32 {
+            let (dx, dy) = (x as f64 - cx, y as f64 - cy);
+            let d = (dx * dx + dy * dy).sqrt();
+            if d <= r {
+                set_blend(pix, w, ph, x, y, col, (1.0 - d / r.max(1.0)).powf(fall) * power);
+            }
+        }
+    }
+}
+
+/// A line of soft circles.
+pub fn soft_line(fall: f64, pix: &mut Pix, w: usize, ph: usize, x1: f64, y1: f64, x2: f64, y2: f64, radius: f64, col: Rgb, power: f64) {
+    let (dx, dy) = (x2 - x1, y2 - y1);
+    let steps = (dx.abs().max(dy.abs()) as usize + 1).max(1);
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        soft_circle(fall, pix, w, ph, x1 + dx * t, y1 + dy * t, radius, col, power);
+    }
 }
 
 // ── Layer ───────────────────────────────────────────────────────────
@@ -616,6 +672,14 @@ pub fn mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
     (l(a.0, b.0), l(a.1, b.1), l(a.2, b.2))
 }
 
+/// `mix` that rounds down. The older modes' glows are many layers of this,
+/// so rounding to the nearest would make them visibly brighter.
+pub fn blend(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    let l = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * t) as u8;
+    (l(a.0, b.0), l(a.1, b.1), l(a.2, b.2))
+}
+
 pub fn scale(c: Rgb, k: f64) -> Rgb {
     let s = |x: u8| (x as f64 * k).round().clamp(0.0, 255.0) as u8;
     (s(c.0), s(c.1), s(c.2))
@@ -634,6 +698,11 @@ pub fn hash(a: i32, b: i32, c: u32) -> f64 {
     h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
     h ^= h >> 16;
     (h & 0xff_ffff) as f64 / 16_777_216.0
+}
+
+/// The same idea from a single number.
+pub fn hash01(n: f64) -> f64 {
+    (n.sin() * 43758.5453123).fract().abs()
 }
 
 /// Smooth 1-D value noise in 0..1.
