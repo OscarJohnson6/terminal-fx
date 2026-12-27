@@ -1,63 +1,92 @@
-# Terminal Wallpaper — Rust Port
+# TerminalFX in Rust
 
-A Rust port of the Python `terminal_wallpaper` project.
+33 animated scenes for the terminal. The [main README](../README.md) lists them all.
 
-## Building & Running
+## Run it
 
-```bash
-# Debug build (fast compile, slower runtime)
-cargo run
-
-# Release build (optimized — use for the actual animation)
+```powershell
 cargo run --release
+cargo run --release -- --mode clock_tower --theme ocean
 ```
 
-## Project Layout
+Always use `--release`; the debug build is too slow to look smooth.
+
+| Option | What it does |
+|---|---|
+| `--mode <id>` | Start a mode straight away |
+| `--theme <name>` | `none`, `rainbow`, `ocean`, `sunset` or `matrix` |
+| `--speed <value>` | `slow`, `normal`, `fast`, `ludicrous` or a number |
+| `--fps <number>` | Change the frame rate |
+| `--list` | List every mode |
+| `--version` | Show the version |
+
+The finished program is `target/release/terminal_wallpaper.exe`. It needs nothing else installed, so you can copy it to another Windows PC on its own.
+
+## How it works
+
+Every frame, a mode moves its world on (`update`) and draws it as one string (`render`). The character `▀` has a text colour and a background colour, so each cell shows two pixels. `main.rs` writes that string in one go, which is what stops it flickering. The web version reads the same string and draws it on a canvas.
 
 ```
 src/
-├── main.rs          ← Entry point + run loop (replaces main.py)
-├── ansi.rs          ← ANSI escape constants  (replaces ansi.py)
-├── color.rs         ← ColorProvider          (replaces color.py)
-├── menu.rs          ← User prompts           (replaces menu.py)
-├── mode_base.rs     ← `Mode` trait           (replaces ModeBase class)
-└── modes/
-    ├── mod.rs           ← Module exports
-    └── ...              ← One file per mode
+├── main.rs           The terminal program: options, keys, the frame loop
+├── menu.rs           The list of modes
+├── settings.rs       The settings pop-up
+├── lib.rs            The web version (WebAssembly)
+├── mode_base.rs      The `Mode` trait and its settings (`Param`)
+├── mode_registry.rs  The table of modes
+├── pixel.rs          Canvas, colours, noise, day and night, sky, sea, clouds
+├── sprite.rs         Small pictures made of letters, and the `Look` trait
+├── fire.rs leaf.rs town.rs clock.rs    Parts shared by a few modes
+├── color.rs          Colour themes
+├── term_grid.rs upscale.rs canvas.rs   Web only: text back into pixels
+└── modes/            One file per mode
 ```
 
-## Key Python → Rust Translations
+## Add a mode
 
-| Python | Rust |
-|--------|------|
-| `class Foo:` | `struct Foo { }` + `impl Foo { }` |
-| `class Foo(Base):` | `struct Foo` + `impl Trait for Foo` |
-| `Optional[T]` | `Option<T>` |
-| `list` | `Vec<T>` |
-| `dict` | `HashMap<K, V>` or a static slice of tuples |
-| `f"text {x}"` | `format!("text {}", x)` |
-| `x % n` (always positive) | `x.rem_euclid(n)` |
-| `random.uniform(a, b)` | `rng.gen_range(a..b)` |
-| Exception handling | `Result<T, E>` + `?` operator |
-| `try/finally` | `Drop` trait (runs on scope exit) |
-| Duck typing | `dyn Trait` (trait objects) |
-| `None` | `None` (part of `Option<T>`) |
+1. Write `src/modes/my_mode.rs`:
 
-## Adding More Modes
-
-1. Create `src/modes/your_mode.rs`
-2. Define a `pub struct YourMode { ... }`
-3. `impl Mode for YourMode { fn update(...) fn render(...) }`
-4. In `src/modes/mod.rs`, add `pub mod your_mode;`
-5. In `src/mode_registry.rs`, add one line to the `modes!` table:
    ```rust
-   your_mode::YourMode => "your_key", "Your Mode", 60, pixels, "Short description";
+   use crate::color::ColorProvider;
+   use crate::mode_base::Mode;
+   use crate::pixel::Canvas;
+
+   pub struct MyMode { speed: f64, x: f64 }
+
+   impl MyMode {
+       pub fn new(speed: f64, _color: ColorProvider) -> Self {
+           Self { speed, x: 0.0 }
+       }
+   }
+
+   impl Mode for MyMode {
+       fn update(&mut self, dt: f64, width: u16, _height: u16, _t_abs: f64) {
+           self.x = (self.x + 20.0 * dt * self.speed) % width.max(1) as f64;
+       }
+
+       fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
+           let (w, h) = (width as usize, height as usize * 2);
+           let mut c = Canvas { w, h, pix: vec![(12, 14, 30); w * h] };
+           c.disk(self.x, h as f64 / 2.0, 5.0, (255, 180, 80), 1.0);
+           c.to_half_blocks()
+       }
+   }
    ```
 
-To give it settings, add `params()` and `set_param()`. The settings pop-up
-and the web page both read them, so there is no menu code to write.
+2. Add `pub mod my_mode;` to `src/modes/mod.rs`.
+3. Add one line to the table in `src/mode_registry.rs`, in alphabetical order:
 
-`modes/matrix.rs` is a short one to start from.
+   ```rust
+   my_mode::MyMode => "my_mode", "My Mode", 60, pixels, "What you see";
+   ```
 
+For settings, add `params()` and `set_param()`. The pop-up and the web page both read them, so there is no menu code to write.
 
-adding modes in the Modes/ folder then add a reference to them in mod.rs then list them in the menu to be displayed and then in main rs to its actually selected.
+## Check it
+
+```powershell
+cargo test --release
+python ../tools/snapshot.py my_mode my_mode.png --at 20
+```
+
+The second one saves a picture of the mode after 20 seconds.

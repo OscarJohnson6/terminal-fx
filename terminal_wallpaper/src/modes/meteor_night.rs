@@ -152,6 +152,11 @@ impl Ground {
     }
 
     fn flood(&mut self, cx: f64, cz: f64, r: f64) {
+        // Flooded craters touch new ones, so the lake could spread for ever.
+        let count = |cells: &[bool]| cells.iter().filter(|c| **c).count();
+        if count(&self.water) * 2 > count(&self.lake) * 3 {
+            return;
+        }
         for (i, far, _) in self.around(cx, cz, r, 0.95) {
             if far < 0.95 && self.high[i] < WATER_LEVEL + 0.5 {
                 self.water[i] = true;
@@ -1093,6 +1098,14 @@ mod tests {
 
     #[test]
     fn hours_of_impacts_never_wreck_the_scene() {
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(hours_of_impacts);
+            }
+        });
+    }
+
+    fn hours_of_impacts() {
         let mut m = MeteorNightMode::new(1.0, ColorProvider::natural(1.0));
         m.set_param("rate", 10.0);
         m.set_param("big", 2.0);

@@ -8,7 +8,6 @@
 
 # --- Rust Junk ---
 **/target/
-**/Cargo.lock
 
 # --- OS & IDE Junk ---
 .vscode/

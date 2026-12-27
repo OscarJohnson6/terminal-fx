@@ -4,7 +4,7 @@
 //  TerminalFX entry point.
 //
 //  Responsibilities of this module:
-//   - Parse CLI arguments (--mode, --theme, --speed, --fps, --list)
+//   - Parse CLI arguments (--mode, --theme, --speed, --fps, --list, --version)
 //   - Drive the interactive menu loop
 //   - Open the settings pop-up (settings.rs) over a mode
 //   - Run the per-frame render loop with input handling
@@ -84,6 +84,10 @@ fn parse_args() -> LaunchConfig {
                 config.fps = args.next().and_then(|v| v.parse::<u32>().ok());
             }
             "--list" | "--list-modes" => config.list_modes = true,
+            "--version" | "-V" => {
+                println!("TerminalFX {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
             "--help" | "-h" => {
                 print_cli_help();
                 std::process::exit(0);
@@ -134,13 +138,16 @@ fn print_cli_help() {
     println!("  -s, --speed <value>   slow | normal | fast | ludicrous | number");
     println!("      --fps <number>    Override the mode's recommended FPS");
     println!("      --list            List available modes");
+    println!("  -V, --version         Show the version");
     println!("  -h, --help            Show this help");
 }
 
 fn print_modes() {
     println!("Available modes:");
+    let id = MODES.iter().map(|m| m.id.len()).max().unwrap_or(0);
+    let name = MODES.iter().map(|m| m.name.len()).max().unwrap_or(0);
     for entry in MODES {
-        println!("  {:<14} {:<22} {}", entry.id, entry.name, entry.desc);
+        println!("  {:<id$}  {:<name$}  {}", entry.id, entry.name, entry.desc);
     }
 }
 

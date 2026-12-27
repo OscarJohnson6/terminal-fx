@@ -564,7 +564,13 @@ impl StreetParallaxMode {
                 Lane::Passing if rng.random_bool(0.6) => (left, CRUISE * self.pace + rng.random_range(5.0..14.0)),
                 Lane::Passing => (right, (CRUISE * self.pace - rng.random_range(7.0..13.0)).max(8.0)),
             };
-            let free = self.cars.iter().all(|c| c.lane != lane || (c.x - x).abs() > c.kind.len().max(kind.len()) + 12.0);
+            // Only where whoever is behind has room to stop.
+            let right = lane == Lane::Passing;
+            let free = self.cars.iter().filter(|c| c.lane == lane).all(|c| {
+                let behind = if (c.x > x) == right { cruise } else { c.v.max(c.cruise) };
+                let between = if c.x > x { c.x - x - kind.len() } else { x - c.x - c.kind.len() };
+                between > 8.0 + behind * behind / 34.0
+            });
             if free {
                 let color = kind.color(rng);
                 self.cars.push(Car { kind, color, lane, x, v: cruise * 0.9, cruise, braking: false });
