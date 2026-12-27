@@ -26,6 +26,7 @@ use wasm_bindgen::prelude::*;
 // The public ones are what the terminal program (main.rs) uses.
 pub mod ansi;
 mod canvas;
+mod clock;
 pub mod color;
 mod fire;
 mod leaf;

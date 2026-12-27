@@ -3,10 +3,14 @@
 // Lava-lamp metaballs. Each ball contributes field strength = r²/d² to every
 // pixel. Above THRESHOLD, pixel is inside a blob, shaded as a dome (lit from
 // the upper left with a round highlight). Hue slowly rotates with t_abs.
+//
+// Two styles: balls floating on their own, or glowing wax in lava lamps
+// (see lava_lamp.rs).
 
 use crate::color::ColorProvider;
-use crate::mode_base::Mode;
-use crate::pixel::rows_to_text;
+use crate::mode_base::{Mode, Param};
+use crate::modes::lava_lamp::{COLORS, LavaLamps};
+use crate::pixel::{blank, rows_to_text};
 use rand::RngExt;
 use std::f64::consts::TAU;
 
@@ -21,19 +25,35 @@ pub struct MetaballsMode {
     speed:       f64,
     balls:       Vec<Ball>,
     initialized: bool,
+    style:       usize,
+    count:       usize,
+    lamps:       LavaLamps,
+    lamp_count:  usize,
+    lamp_color:  usize,
 }
+
+const STYLES: &[&str] = &["Floating", "Lava lamp"];
 
 const THRESHOLD:   f64 = 0.85;
 const GLOW_THRESH: f64 = 0.45;
 
 impl MetaballsMode {
     pub fn new(speed: f64, _color: ColorProvider) -> Self {
-        Self { speed, balls: Vec::new(), initialized: false }
+        Self {
+            speed,
+            balls: Vec::new(),
+            initialized: false,
+            style: 0,
+            count: 6,
+            lamps: LavaLamps::new(),
+            lamp_count: 3,
+            lamp_color: 0,
+        }
     }
 
     fn init(&mut self, w: usize, ph: usize) {
         let mut rng = rand::rng();
-        let n = rng.random_range(4usize..=7);
+        let n = self.count;
         self.balls = (0..n).map(|i| {
             let angle = rng.random_range(0.0..TAU);
             let spd   = rng.random_range(4.0..12.0) * self.speed;
@@ -67,6 +87,10 @@ impl Mode for MetaballsMode {
     fn update(&mut self, dt: f64, width: u16, height: u16, _t: f64) {
         let ph = height as usize * 2;
         let w  = width  as usize;
+        if self.style == 1 {
+            self.lamps.update((dt * self.speed).min(0.1), w, ph, self.lamp_count, self.lamp_color, self.count.div_ceil(2) + 2);
+            return;
+        }
         if !self.initialized { self.init(w, ph); return; }
         let dt = dt * self.speed;
 
@@ -83,7 +107,35 @@ impl Mode for MetaballsMode {
         let h  = height as usize;
         let ph = h * 2;
 
+        if self.style == 1 {
+            return match self.lamps.render(w, ph) {
+                Some(c) => c.to_half_blocks(),
+                None => blank(w, h),
+            };
+        }
         rows_to_text(&self.build_pixel_grid(w, ph, t_abs), w, h)
+    }
+
+    fn params(&self) -> Vec<Param> {
+        vec![
+            Param::choice("style", "Style", STYLES, self.style),
+            Param::slider("count", "Balls", 2.0, 12.0, 1.0, self.count as f64),
+            Param::slider("lamps", "Lamps", 1.0, 3.0, 1.0, self.lamp_count as f64).in_group("Lava lamp"),
+            Param::choice("wax", "Wax colour", COLORS, self.lamp_color).in_group("Lava lamp"),
+        ]
+    }
+
+    fn set_param(&mut self, id: &str, v: f64) {
+        match id {
+            "style" => self.style = (v as usize).min(STYLES.len() - 1),
+            "count" => {
+                self.count = v.clamp(2.0, 12.0) as usize;
+                self.initialized = false;
+            }
+            "lamps" => self.lamp_count = v.clamp(1.0, 3.0) as usize,
+            "wax" => self.lamp_color = (v as usize).min(COLORS.len() - 1),
+            _ => {}
+        }
     }
 }
 

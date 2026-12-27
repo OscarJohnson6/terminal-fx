@@ -11,35 +11,23 @@
 //  With ~120 boids these rules produce a convincing murmuration —
 //  the flock stretches, splits, spirals, and reforms continuously.
 //
-//  VISUAL DESIGN
-//  Each boid writes into a half-block pixel buffer. A trail grid
-//  decays each frame so boids leave short, fading streaks. Colour
-//  is derived from velocity heading angle → hue rotation, then
-//  tinted by the active ColorProvider. The result is a smoothly
-//  moving mass of colour that shifts as the flock changes direction.
-//
-//  Occasionally a "scatter event" fires (simulated predator) which
-//  temporarily adds a strong repulsion point, splitting the flock and
-//  making it reform — providing visual variety in long sessions.
-//
-//  impl ModeDescriptor for BoidFlockMode {
-//      const ID:   &'static str = "flock";
-//      const NAME: &'static str = "Boid Flock";
-//      const DESC: &'static str = "Emergent flocking behaviour";
-//      const FPS:  u32          = 60;
-//  }
+//  STYLES
+//  Birds: dark birds over a sunset. They keep off the ground and turn
+//  back at the edges, and now and then a hawk dives through the flock.
+//  Dots: the plain version. Each boid is a dot coloured by its heading,
+//  and an invisible predator scatters them.
 // ===================================================================
 
 use crate::ansi::RESET;
 use crate::color::ColorProvider;
-use crate::mode_base::Mode;
+use crate::mode_base::{Mode, Param};
+use crate::pixel::{CYCLE_TIMES, Canvas, Cloud, Layer, blank, cycle_phase, drift_clouds, hash, light_at, make_clouds, mix, paint_clouds, paint_day_sky, paint_night_stars, vnoise1};
 use rand::RngExt;
 
 type Rgb = (u8, u8, u8);
 
 // ── Tuning ────────────────────────────────────────────────────────────────────
 
-const NUM_BOIDS:      usize = 130;
 const MAX_SPEED:      f64   = 18.0;  // pixels/sec
 const MIN_SPEED:      f64   = 6.0;
 const PERCEPTION:     f64   = 9.0;   // neighbour detection radius (pixels)
@@ -73,7 +61,24 @@ pub struct BoidFlockMode {
     scatter_y:    f64,
     scatter_age:  f64,    // how long the current scatter has been active
     initialized:  bool,
+
+    style:  usize,
+    count:  usize,
+    hawk:   bool,
+    tod:    usize,
+    /// How fast the hawk is flying, in Birds.
+    scatter_vx: f64,
+    clouds: Vec<Cloud>,
+    phase:  f64,
+    t:      f64,
 }
+
+const STYLES: &[&str] = &["Birds", "Dots"];
+/// How long a scatter lasts, in seconds.
+const SCATTER_SECS: f64 = 2.5;
+const HAWK_SECS: f64 = 4.0;
+/// A whole day in the Cycle setting.
+const DAY_SECS: f64 = 240.0;
 
 impl BoidFlockMode {
     pub fn new(speed: f64, _color: ColorProvider) -> Self {
@@ -86,6 +91,14 @@ impl BoidFlockMode {
             scatter_timer: 18.0,
             scatter_x: 0.0, scatter_y: 0.0, scatter_age: 0.0,
             initialized: false,
+            style: 0,
+            count: 130,
+            hawk: true,
+            tod: 2,
+            scatter_vx: 0.0,
+            clouds: Vec::new(),
+            phase: 0.44,
+            t: 0.0,
         }
     }
 
@@ -99,7 +112,7 @@ impl BoidFlockMode {
         // Spawn boids clustered near the centre
         let cx = pw as f64 / 2.0;
         let cy = ph as f64 / 2.0;
-        self.boids = (0..NUM_BOIDS).map(|_| {
+        self.boids = (0..self.count).map(|_| {
             let angle = rng.random_range(0.0..std::f64::consts::TAU);
             let spd   = rng.random_range(MIN_SPEED..MAX_SPEED) * self.speed;
             let r     = rng.random_range(0.0..20.0);
@@ -113,6 +126,8 @@ impl BoidFlockMode {
 
         let mut rng = rand::rng();
         self.scatter_timer = rng.random_range(14.0..25.0) / self.speed.max(0.5);
+        self.scatter_age = 0.0;
+        self.clouds = make_clouds(pw, (ph as f64 * 0.8) as i32);
         self.initialized = true;
     }
 
@@ -146,16 +161,39 @@ impl Mode for BoidFlockMode {
 
         let dt   = dt * self.speed;
         let mut rng = rand::rng();
+        let birds = self.style == 0;
+        self.t += dt;
+        self.phase += dt / DAY_SECS;
+        drift_clouds(&mut self.clouds, dt, 1.0, pw, (ph as f64 * 0.8) as i32);
 
         // ── Scatter event timer ───────────────────────────────────────────────
         self.scatter_timer -= dt;
         self.scatter_age    = (self.scatter_age - dt).max(0.0);
-        if self.scatter_timer <= 0.0 {
+        if birds && self.scatter_age > 0.0 {
+            // The hawk swoops across: down into the flock and up again.
+            let q = 1.0 - self.scatter_age / HAWK_SECS;
+            self.scatter_x += self.scatter_vx * dt;
+            self.scatter_y = ph as f64 * (0.05 + 0.50 * (q * std::f64::consts::PI).sin());
+        }
+        if self.scatter_timer <= 0.0 && birds {
+            self.scatter_timer = rng.random_range(18.0..35.0) / self.speed.max(0.5);
+            if self.hawk {
+                let across = pw as f64 + 24.0;
+                let right = rng.random_bool(0.5);
+                self.scatter_age = HAWK_SECS;
+                self.scatter_x = if right { -12.0 } else { pw as f64 + 12.0 };
+                self.scatter_vx = across / HAWK_SECS * if right { 1.0 } else { -1.0 };
+                self.scatter_y = 0.0;
+            }
+        } else if self.scatter_timer <= 0.0 {
             self.scatter_x   = rng.random_range(pw as f64 * 0.2..pw as f64 * 0.8);
             self.scatter_y   = rng.random_range(ph as f64 * 0.2..ph as f64 * 0.8);
-            self.scatter_age = 2.5;
+            self.scatter_age = SCATTER_SECS;
             self.scatter_timer = rng.random_range(14.0..30.0) / self.speed.max(0.5);
         }
+
+        // Birds need more room than dots, or their wings overlap.
+        let (sight, apart) = if birds { (14.0, 7.5) } else { (PERCEPTION, SEP_RADIUS) };
 
         // ── Boid physics ──────────────────────────────────────────────────────
         // Pre-snapshot positions to avoid using updated values mid-step.
@@ -175,11 +213,11 @@ impl Mode for BoidFlockMode {
                 let dx = ox - bx;
                 let dy = oy - by;
                 let d2 = dx * dx + dy * dy;
-                if d2 > PERCEPTION * PERCEPTION { continue; }
+                if d2 > sight * sight { continue; }
                 let d = d2.sqrt().max(0.001);
                 neighbours += 1;
                 // Separation: repel from very-close neighbours
-                if d < SEP_RADIUS {
+                if d < apart {
                     sep_x -= dx / d;
                     sep_y -= dy / d;
                 }
@@ -206,8 +244,9 @@ impl Mode for BoidFlockMode {
                 let cdx = coh_x / n - bx;
                 let cdy = coh_y / n - by;
                 let cl = (cdx * cdx + cdy * cdy).sqrt().max(0.001);
-                ax += (cdx / cl) * COHESION_WEIGHT;
-                ay += (cdy / cl) * COHESION_WEIGHT;
+                let together = if birds { 0.45 } else { COHESION_WEIGHT };
+                ax += (cdx / cl) * together;
+                ay += (cdy / cl) * together;
             }
 
             // Random jitter to prevent locking into perfect circles
@@ -220,9 +259,30 @@ impl Mode for BoidFlockMode {
                 let sdx = bx - self.scatter_x;
                 let sdy = by - self.scatter_y;
                 let sd  = (sdx * sdx + sdy * sdy).sqrt().max(0.001);
-                let force = (self.scatter_age / 2.5) * 6.0;
+                let force = if birds {
+                    (1.0 - sd / 22.0).max(0.0) * 9.0
+                } else {
+                    (self.scatter_age / SCATTER_SECS) * 6.0
+                };
                 ax += (sdx / sd) * force;
                 ay += (sdy / sd) * force;
+            }
+
+            // Birds stay in the open sky and gather around a spot that
+            // wanders slowly, so the flock keeps crossing the screen.
+            if birds {
+                let (wf, hf) = (pw as f64, ph as f64);
+                let gx = wf * (0.5 + 0.34 * (self.t * 0.13).sin());
+                let gy = hf * (0.36 + 0.17 * (self.t * 0.21).sin());
+                let (dx, dy) = ((gx - bx) / wf.max(1.0), (gy - by) / hf.max(1.0));
+                ax += dx * 4.0;
+                ay += dy * 4.5;
+                let low = hf * 0.74;
+                if by > low { ay -= 2.5 * (by - low) / (hf * 0.1).max(1.0); }
+                let high = hf * 0.10;
+                if by < high { ay += 2.5 * (high - by) / high.max(1.0); }
+                if bx < 6.0 { ax += 1.5; }
+                if bx > wf - 6.0 { ax -= 1.5; }
             }
 
             // Integrate velocity and clamp speed
@@ -237,6 +297,11 @@ impl Mode for BoidFlockMode {
             b.x += b.vx * dt;
             b.y += b.vy * dt;
 
+            if birds {
+                b.x = b.x.clamp(-6.0, pw as f64 + 6.0);
+                b.y = b.y.clamp(0.0, (ph as f64 * 0.84).max(1.0));
+                continue;
+            }
             // Wrap around edges
             b.x = b.x.rem_euclid(pw as f64);
             b.y = b.y.rem_euclid(ph as f64);
@@ -250,6 +315,10 @@ impl Mode for BoidFlockMode {
     fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
         let pw = width  as usize;
         let ph = height as usize * 2;
+
+        if self.style == 0 {
+            return self.render_birds(pw, ph);
+        }
 
         // Clone the trail buffer and paint boids into it
         let mut bright = self.trail_bright.clone();
@@ -311,7 +380,7 @@ impl Mode for BoidFlockMode {
 
         // Scatter-event warning flash
         if self.scatter_age > 0.0 {
-            let alpha = (self.scatter_age / 2.5).clamp(0.0, 1.0);
+            let alpha = (self.scatter_age / SCATTER_SECS).clamp(0.0, 1.0);
             let v     = (alpha * 255.0) as u8;
             let sx    = (self.scatter_x as usize).clamp(1, w) / 2 + 1;
             let sy    = (self.scatter_y as usize).clamp(1, ph) / 2 + 1;
@@ -324,8 +393,102 @@ impl Mode for BoidFlockMode {
         out.push_str(RESET);
         out
     }
+
+    fn params(&self) -> Vec<Param> {
+        vec![
+            Param::choice("style", "Style", STYLES, self.style),
+            Param::slider("count", "Flock size", 40.0, 260.0, 10.0, self.count as f64),
+            Param::choice("tod", "Time of day", CYCLE_TIMES, self.tod).in_group("Birds"),
+            Param::toggle("hawk", "Hawk", self.hawk).in_group("Birds"),
+        ]
+    }
+
+    fn set_param(&mut self, id: &str, v: f64) {
+        match id {
+            "style" => {
+                self.style = (v as usize).min(STYLES.len() - 1);
+                self.initialized = false;
+            }
+            "count" => {
+                self.count = v.clamp(40.0, 260.0) as usize;
+                self.initialized = false;
+            }
+            "tod" => self.tod = (v as usize).min(CYCLE_TIMES.len() - 1),
+            "hawk" => self.hawk = v >= 0.5,
+            _ => {}
+        }
+    }
 }
 
+// ── Birds ─────────────────────────────────────────────────────────────────────
+
 impl BoidFlockMode {
- 
+    fn render_birds(&self, w: usize, h: usize) -> String {
+        if !self.initialized || (self.trail_w, self.trail_h) != (w, h) {
+            return blank(w, h / 2);
+        }
+        let lt = light_at(cycle_phase(self.tod, self.phase), 0.0);
+        let hf = h as f64;
+        let land = (hf * 0.84) as i32;
+        let mut sky = Layer::new(w, h);
+        paint_day_sky(&mut sky, h as i32, &lt, 1.0);
+        let mut c = Canvas::from_layer(&sky);
+        paint_night_stars(&mut c, land, self.t, ((lt.night - 0.35) / 0.65).max(0.0));
+        paint_clouds(&mut c, &self.clouds, land, &lt.pal);
+
+        // Two rows of hills with a tree line on the front one.
+        let far = mix(lt.pal.lit((70, 84, 110)), lt.pal.sky_hor, 0.45);
+        let near = mix(lt.pal.lit((26, 34, 30)), (8, 9, 16), 0.45);
+        for x in 0..w as i32 {
+            let xf = x as f64;
+            let a = hf * 0.86 - vnoise1(xf * 0.025, 71) * hf * 0.12;
+            for y in a as i32..h as i32 {
+                c.set(x, y, mix(far, lt.pal.sky_hor, 0.35 * ((y as f64 - a) / (hf * 0.12)).min(1.0)));
+            }
+            let b = hf * 0.94 - vnoise1(xf * 0.04, 72) * hf * 0.06;
+            let trees = vnoise1(xf * 0.09, 73);
+            let tall = if trees > 0.45 { (trees - 0.45) * hf * 0.13 + hash(x / 2, 0, 74) * 2.2 } else { hash(x, 0, 75) * 1.2 };
+            for y in (b - tall) as i32..h as i32 {
+                c.set(x, y, near);
+            }
+        }
+
+        let ink = mix((16, 14, 24), lt.pal.sky_hor, if lt.night > 0.5 { 0.0 } else { 0.10 });
+        let ink = if lt.night > 0.5 { mix(ink, (120, 130, 165), 0.55 * lt.night) } else { ink };
+        for (i, b) in self.boids.iter().enumerate() {
+            // Some birds are closer, so bigger. Each flaps in its own time,
+            // faster when it climbs, and glides now and then.
+            let climb = (-b.vy / MAX_SPEED).clamp(-1.0, 1.0);
+            let glide = (self.t * 0.7 + i as f64 * 2.1).sin() > 0.55 && climb < 0.2;
+            let flap = if glide { -0.25 } else { (self.t * (11.0 + (i % 5) as f64) + i as f64 * 1.7).sin() };
+            let half = if i % 9 == 0 { 3 } else if i % 3 == 0 { 1 } else { 2 };
+            paint_bird(&mut c, b.x, b.y, half, flap, ink);
+        }
+        if self.scatter_age > 0.0 {
+            let flap = if self.scatter_age > HAWK_SECS * 0.6 { -0.5 } else { (self.t * 8.0).sin() };
+            let (x, y) = (self.scatter_x, self.scatter_y);
+            let hawk = mix(ink, (70, 40, 26), 0.6);
+            paint_bird(&mut c, x, y, 6, flap, hawk);
+            paint_bird(&mut c, x, y + 1.0, 3, flap, hawk);
+            let nose = self.scatter_vx.signum();
+            c.put(x + nose, y + 1.0, hawk, 1.0);
+            c.put(x + nose * 2.0, y + 1.0, (214, 170, 80), 1.0);
+            c.put(x - nose * 2.0, y + 1.0, hawk, 1.0);
+        }
+        c.to_half_blocks()
+    }
+}
+
+/// A bird from the front: a body and two wings that beat with `flap`
+/// (1 up, -1 down). The wing tips lag behind, which bends the wing.
+fn paint_bird(c: &mut Canvas, x: f64, y: f64, half: i32, flap: f64, ink: Rgb) {
+    let (x, y) = (x.round() as i32, y.round() as i32);
+    c.set(x, y, ink);
+    for d in 1..=half {
+        let t = d as f64 / half as f64;
+        let lift = (flap * half as f64 * 0.75 * t - (t * t) * 0.35 * half as f64).round() as i32;
+        let a = if d == half && half > 1 { 0.7 } else { 1.0 };
+        c.blend(x - d, y - lift, ink, a);
+        c.blend(x + d, y - lift, ink, a);
+    }
 }

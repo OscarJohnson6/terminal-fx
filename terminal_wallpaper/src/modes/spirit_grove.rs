@@ -13,32 +13,103 @@
 //   - Mostly symbolic / ASCII like the original tree mode.
 //   - Uses full-cell characters, not half-block pixels.
 //   - Theme changes the grove mood, but does not rainbow-wash the whole scene.
+//   - The backgrounds of the cells carry the light: the sky, the moon and
+//     the glow around fireflies and spirits.
 //
-// Suggested registry:
-//
-// In src/modes/mod.rs:
-//   pub mod spirit_grove;
-//
-// In mode_registry.rs descriptor imports:
-//   spirit_grove::SpiritGroveMode,
-//
-// Descriptor:
-//   impl ModeDescriptor for SpiritGroveMode {
-//       const ID:   &'static str = "spirit_grove";
-//       const NAME: &'static str = "Spirit Grove";
-//       const DESC: &'static str = "Growing grove with fireflies and seasons";
-//       const FPS:  u32          = 50;
-//   }
-//
-// In register_all!:
-//   spirit_grove::SpiritGroveMode,
+// The spirits are small lights that drift from tree to tree. At night
+// they gather in a ring around one of them, and sometimes a great stag
+// made of light walks through the grove.
 
-use crate::ansi::{rgb, RESET};
+use crate::ansi::RESET;
 use crate::color::ColorProvider;
-use crate::mode_base::Mode;
-use crate::pixel::{blend, in_bounds};
+use crate::mode_base::{Mode, Param};
+use crate::pixel::{Rgb, add, blend, hash, in_bounds, mix, scale, vnoise1};
+use std::fmt::Write;
 use rand::RngExt;
 use std::f64::consts::{FRAC_PI_2, TAU};
+
+/// One character of the picture, with the colour behind it.
+#[derive(Clone, Copy)]
+struct Cell {
+    ch: char,
+    fg: Rgb,
+    bg: Rgb,
+}
+
+type Buf = Vec<Vec<Cell>>;
+
+/// Put a character on whatever is behind it.
+fn put(buf: &mut Buf, x: i32, y: i32, ch: char, fg: Rgb) {
+    if y >= 0 && x >= 0 {
+        if let Some(cell) = buf.get_mut(y as usize).and_then(|r| r.get_mut(x as usize)) {
+            cell.ch = ch;
+            cell.fg = fg;
+        }
+    }
+}
+
+/// Light up the cells around a spot. A cell is about twice as tall as wide.
+fn shine(buf: &mut Buf, x: f64, y: f64, reach: f64, col: Rgb, power: f64) {
+    for cy in (y - reach / 2.0).floor() as i32..=(y + reach / 2.0).ceil() as i32 {
+        for cx in (x - reach).floor() as i32..=(x + reach).ceil() as i32 {
+            let d = ((cx as f64 - x).powi(2) + ((cy as f64 - y) * 2.0).powi(2)).sqrt() / reach;
+            if d < 1.0 && cx >= 0 && cy >= 0 {
+                if let Some(cell) = buf.get_mut(cy as usize).and_then(|r| r.get_mut(cx as usize)) {
+                    let k = (1.0 - d).powi(2) * power;
+                    cell.bg = add(cell.bg, col, k);
+                    if cell.ch != ' ' {
+                        cell.fg = add(cell.fg, col, k * 0.6);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A spirit: a small light on its way from one tree to another.
+#[derive(Clone, Copy)]
+struct Spirit {
+    x: f64,
+    y: f64,
+    /// The tree it is visiting, and for how much longer.
+    tree: usize,
+    stay: f64,
+    phase: f64,
+    color: Rgb,
+    /// Where it has just been, newest first.
+    trail: [(f64, f64); 5],
+    trail_t: f64,
+}
+
+/// The great stag, facing right. '.' is see-through.
+const STAG: &[&[&str]] = &[
+    &[
+        r"........\_|_/.|/",
+        r"..........\|_|/.",
+        r"...........(o`\.",
+        r"..________/.`-'.",
+        r"~(..........)...",
+        r"..|.|----|.|....",
+        r"..|.|....|.|....",
+    ],
+    &[
+        r"........\_|_/.|/",
+        r"..........\|_|/.",
+        r"...........(o`\.",
+        r"..________/.`-'.",
+        r"~(..........)...",
+        r"..\.|----/.|....",
+        r"...\|.../..|....",
+    ],
+];
+
+#[derive(Clone, Copy)]
+struct Stag {
+    x: f64,
+    right: bool,
+}
+
+const SEASONS: &[&str] = &["Cycle", "Spring", "Summer", "Autumn", "Winter"];
 
 #[derive(Clone, Copy)]
 struct Seg {
@@ -81,7 +152,6 @@ struct Leaf {
 #[derive(Clone, Copy)]
 struct Animal {
     x: f64,
-    y: f64,
     vx: f64,
     kind: AnimalKind,
     phase: f64,
@@ -115,6 +185,16 @@ pub struct SpiritGroveMode {
     leaves: Vec<Leaf>,
     animals: Vec<Animal>,
 
+    spirits: Vec<Spirit>,
+    spirit_count: usize,
+    /// The tree they gather around and how much longer, if they do.
+    ring: Option<(usize, f64)>,
+    next_ring: f64,
+    stag: Option<Stag>,
+    next_stag: f64,
+    /// 0 = every season in turn.
+    season_choice: usize,
+
     ground_y: f64,
     last_dims: Option<(u16, u16)>,
 }
@@ -131,6 +211,13 @@ impl SpiritGroveMode {
             fireflies: Vec::new(),
             leaves: Vec::new(),
             animals: Vec::new(),
+            spirits: Vec::new(),
+            spirit_count: 9,
+            ring: None,
+            next_ring: 24.0,
+            stag: None,
+            next_stag: 45.0,
+            season_choice: 0,
             ground_y: 20.0,
             last_dims: None,
         }
@@ -141,7 +228,7 @@ impl SpiritGroveMode {
 
         self.time = 0.0;
         self.season_time = 0.0;
-        self.season = Season::Spring;
+        self.season = self.chosen().unwrap_or(Season::Spring);
         self.ground_y = height.max(4) as f64 - 3.0;
 
         self.trees.clear();
@@ -169,7 +256,7 @@ impl SpiritGroveMode {
             };
 
             let mut tree_segs = Vec::new();
-            let trunk_len = h * rng.random_range(0.22..0.34) * scale;
+            let trunk_len = h * rng.random_range(0.20..0.27) * scale.min(1.05);
 
             gen_tree(
                 &mut tree_segs,
@@ -192,10 +279,14 @@ impl SpiritGroveMode {
             self.segs.push(tree_segs);
         }
 
+        self.ring = None;
+        self.stag = None;
+        self.make_spirits(w);
+
         for _ in 0..32 {
             self.fireflies.push(Firefly {
                 x: rng.random_range(0.0..w),
-                y: rng.random_range(h * 0.22..self.ground_y - 2.0),
+                y: rng.random_range(h * 0.22..(self.ground_y - 2.0).max(h * 0.22 + 0.1)),
                 vx: rng.random_range(-4.0..4.0),
                 phase: rng.random_range(0.0..TAU),
             });
@@ -204,7 +295,87 @@ impl SpiritGroveMode {
         self.last_dims = Some((width, height));
     }
 
+    fn chosen(&self) -> Option<Season> {
+        [None, Some(Season::Spring), Some(Season::Summer), Some(Season::Autumn), Some(Season::Winter)][self.season_choice]
+    }
+
+    fn make_spirits(&mut self, w: f64) {
+        let mut rng = rand::rng();
+        let ground = self.ground_y;
+        self.spirits = (0..self.spirit_count)
+            .map(|i| {
+                let (x, y) = (rng.random_range(0.0..w), (ground * rng.random_range(0.3..0.9)).max(0.0));
+                Spirit {
+                    x,
+                    y,
+                    tree: rng.random_range(0..self.trees.len().max(1)),
+                    stay: rng.random_range(2.0..9.0),
+                    phase: rng.random_range(0.0..TAU),
+                    color: [(150, 225, 255), (180, 255, 205), (225, 190, 255)][i % 3],
+                    trail: [(x, y); 5],
+                    trail_t: 0.0,
+                }
+            })
+            .collect();
+    }
+
+    /// Move the spirits: around a tree for a while, then on to the next.
+    fn drift_spirits(&mut self, dt: f64) {
+        if self.trees.is_empty() {
+            return;
+        }
+        let mut rng = rand::rng();
+        self.next_ring -= dt;
+        if self.next_ring <= 0.0 && self.ring.is_none() {
+            self.ring = Some((rng.random_range(0..self.trees.len()), 13.0));
+            self.next_ring = rng.random_range(30.0..55.0);
+        }
+        if let Some((_, left)) = &mut self.ring {
+            *left -= dt;
+            if *left <= 0.0 {
+                self.ring = None;
+            }
+        }
+        let n = self.spirits.len().max(1) as f64;
+        for (i, s) in self.spirits.iter_mut().enumerate() {
+            s.phase += dt;
+            s.stay -= dt;
+            if s.stay <= 0.0 {
+                s.tree = rng.random_range(0..self.trees.len());
+                s.stay = rng.random_range(7.0..16.0);
+            }
+            let (tx, ty, pace) = match self.ring {
+                Some((tree, _)) => {
+                    // Hand in hand around the trunk.
+                    let a = self.time * 0.75 + i as f64 * TAU / n;
+                    let t = &self.trees[tree.min(self.trees.len() - 1)];
+                    (t.base_x + a.cos() * 13.0, t.base_y - 3.2 + a.sin() * 2.0, 1.6)
+                }
+                None => {
+                    let t = &self.trees[s.tree.min(self.trees.len() - 1)];
+                    let a = s.phase * 0.42 + i as f64 * 2.4;
+                    (t.base_x + a.cos() * 9.0, t.base_y * (0.52 + 0.24 * (a * 0.7).sin()), 0.55)
+                }
+            };
+            let k = (dt * pace).min(1.0);
+            // No faster than a slow glide.
+            let far = 16.0 * dt * if self.ring.is_some() { 1.6 } else { 1.0 };
+            s.x += ((tx - s.x) * k).clamp(-far, far);
+            s.y += ((ty - s.y) * k).clamp(-far / 2.0, far / 2.0) + (s.phase * 1.7).sin() * dt * 0.5;
+            s.trail_t += dt;
+            if s.trail_t > 0.11 {
+                s.trail_t = 0.0;
+                s.trail.rotate_right(1);
+                s.trail[0] = (s.x, s.y);
+            }
+        }
+    }
+
     fn next_season(&mut self) {
+        if self.season_choice > 0 {
+            // Stay in the chosen season, fully grown.
+            return;
+        }
         self.season_time = 0.0;
 
         self.season = match self.season {
@@ -279,7 +450,6 @@ impl SpiritGroveMode {
 
         self.animals.push(Animal {
             x: if going_right { -5.0 } else { width.max(1) as f64 + 5.0 },
-            y: self.ground_y - 1.0,
             vx: if going_right { speed } else { -speed },
             kind,
             phase: rng.random_range(0.0..TAU),
@@ -306,6 +476,19 @@ impl Mode for SpiritGroveMode {
         }
 
         let w = width.max(1) as f64;
+        self.drift_spirits(dt);
+        self.next_stag -= dt;
+        if self.next_stag <= 0.0 && self.stag.is_none() && width >= 50 && height >= 16 {
+            let right = rand::rng().random_bool(0.5);
+            self.stag = Some(Stag { x: if right { -18.0 } else { w + 18.0 }, right });
+            self.next_stag = rand::rng().random_range(60.0..110.0);
+        }
+        if let Some(st) = &mut self.stag {
+            st.x += if st.right { 6.0 } else { -6.0 } * dt;
+            if st.x < -20.0 || st.x > w + 20.0 {
+                self.stag = None;
+            }
+        }
 
         if self.season == Season::Autumn {
             let mut rng = rand::rng();
@@ -339,7 +522,7 @@ impl Mode for SpiritGroveMode {
             }
 
             let top = height.max(5) as f64 * 0.18;
-            f.y = f.y.clamp(top, self.ground_y - 2.0);
+            f.y = f.y.clamp(top, (self.ground_y - 2.0).max(top));
         }
 
         self.maybe_spawn_animal(width);
@@ -357,13 +540,14 @@ impl Mode for SpiritGroveMode {
         let w = width.max(1) as usize;
         let h = height.max(1) as usize;
 
-        let mut buf = vec![vec![" ".to_string(); w]; h];
+        let mut buf: Buf = vec![vec![Cell { ch: ' ', fg: (0, 0, 0), bg: (0, 0, 0) }; w]; h];
 
         self.paint_sky(&mut buf, w, h, t_abs);
         self.paint_ground(&mut buf, w, h, t_abs);
         self.paint_moon_or_sun(&mut buf, w, h, t_abs);
 
         let grove_anim_t = match self.season {
+            // Even a chosen spring starts by growing.
             Season::Spring => self.season_time,
             _ => 999.0,
         };
@@ -382,16 +566,13 @@ impl Mode for SpiritGroveMode {
         for leaf in &self.leaves {
             let x = leaf.x.round() as i32;
             let y = leaf.y.round() as i32;
-            if in_bounds(w, h, x, y) {
-                let chars = ['🍂', '·', '*', '✦'];
-                let ch = chars[((leaf.spin * 2.0) as usize) % chars.len()];
-                buf[y as usize][x as usize] = format!(
-                    "{}{}{}",
-                    rgb(leaf.color.0, leaf.color.1, leaf.color.2),
-                    ch,
-                    RESET
-                );
-            }
+            // One column wide each, so the row never shifts.
+            let chars = ['*', '·', '❧', '✦'];
+            put(&mut buf, x, y, chars[((leaf.spin * 2.0) as usize) % chars.len()], leaf.color);
+        }
+
+        if let Some(st) = self.stag {
+            self.paint_stag(&mut buf, st);
         }
 
         if matches!(self.season, Season::Summer | Season::Autumn) {
@@ -399,16 +580,58 @@ impl Mode for SpiritGroveMode {
         }
 
         for animal in &self.animals {
-            self.paint_animal(&mut buf, w, h, *animal);
+            self.paint_animal(&mut buf, *animal);
         }
+        self.paint_spirits(&mut buf);
 
-        self.paint_season_indicator(&mut buf, w, h, t_abs);
-
-        buf.into_iter()
-            .map(|r| r.join(""))
-            .collect::<Vec<_>>()
-            .join("\n")
+        to_text(&buf)
     }
+
+    fn params(&self) -> Vec<Param> {
+        vec![
+            Param::choice("season", "Season", SEASONS, self.season_choice),
+            Param::slider("spirits", "Spirits", 0.0, 20.0, 1.0, self.spirit_count as f64),
+        ]
+    }
+
+    fn set_param(&mut self, id: &str, v: f64) {
+        match id {
+            "season" => {
+                self.season_choice = (v as usize).min(SEASONS.len() - 1);
+                self.last_dims = None;
+            }
+            "spirits" => {
+                self.spirit_count = v.clamp(0.0, 20.0) as usize;
+                if let Some((w, _)) = self.last_dims {
+                    self.make_spirits(w.max(1) as f64);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn to_text(buf: &Buf) -> String {
+    let mut out = String::with_capacity(buf.len() * buf.first().map_or(0, Vec::len) * 16);
+    for (y, row) in buf.iter().enumerate() {
+        if y > 0 {
+            out.push('\n');
+        }
+        let (mut fg, mut bg) = (None, None);
+        for c in row {
+            if bg != Some(c.bg) {
+                let _ = write!(out, "\x1b[48;2;{};{};{}m", c.bg.0, c.bg.1, c.bg.2);
+                bg = Some(c.bg);
+            }
+            if c.ch != ' ' && fg != Some(c.fg) {
+                let _ = write!(out, "\x1b[38;2;{};{};{}m", c.fg.0, c.fg.1, c.fg.2);
+                fg = Some(c.fg);
+            }
+            out.push(c.ch);
+        }
+        out.push_str(RESET);
+    }
+    out
 }
 
 // ── Tree generation ──────────────────────────────────────────────────────────
@@ -484,108 +707,138 @@ fn gen_tree(
 // ── Rendering helpers ────────────────────────────────────────────────────────
 
 impl SpiritGroveMode {
-    fn paint_sky(&self, buf: &mut Vec<Vec<String>>, w: usize, h: usize, t_abs: f64) {
-        let (top, bottom) = match self.season {
-            Season::Winter => ((18, 24, 42), (62, 72, 88)),
-            _ => ((10, 24, 55), (60, 95, 115)),
+    fn paint_sky(&self, buf: &mut Buf, w: usize, h: usize, t_abs: f64) {
+        // Always night here, so the lights show; each season has its own.
+        let (top, low): (Rgb, Rgb) = match self.season {
+            Season::Spring => ((8, 13, 30), (26, 48, 58)),
+            Season::Summer => ((6, 10, 28), (18, 42, 56)),
+            Season::Autumn => ((14, 11, 28), (56, 38, 48)),
+            Season::Winter => ((12, 17, 32), (46, 58, 76)),
         };
-
+        let ground = self.ground_y.max(1.0);
         for y in 0..h {
-            let t = y as f64 / h.max(1) as f64;
-            let mut col = blend(top, bottom, t.powf(0.82));
-
-            let breeze = ((t_abs * 0.25 + y as f64 * 0.15).sin() + 1.0) * 0.5;
-            col = blend(col, (255, 160, 95), breeze * 0.025);
-
+            let t = (y as f64 / ground).min(1.0);
             for x in 0..w {
-                let star = self.season == Season::Summer
-                    && y < h / 3
-                    && ((x * 37 + y * 17) % 151 == 0);
-
-                if star {
-                    buf[y][x] = format!("{}·{}", rgb(190, 210, 220), RESET);
-                } else {
-                    buf[y][x] = format!("{} {}", rgb(col.0, col.1, col.2), RESET);
+                let mut bg = mix(top, low, t.powf(1.4));
+                let hill = ground - 2.0 - vnoise1(x as f64 * 0.045, 81) * ground * 0.26;
+                if y as f64 >= hill {
+                    bg = mix(scale(bg, 0.72), low, 0.10);
+                }
+                // Mist lying low between the trees.
+                let mist = vnoise1(x as f64 * 0.05 - t_abs * 0.12 + y as f64 * 0.7, 82) * (t - 0.68).max(0.0);
+                buf[y][x].bg = mix(bg, (120, 150, 165), mist * 0.75);
+                if (y as f64) < hill - 1.0 && t < 0.6 && hash(x as i32, y as i32, 83) > 0.982 {
+                    let tw = 0.5 + 0.5 * (t_abs * 1.7 + hash(x as i32, y as i32, 84) * TAU).sin();
+                    buf[y][x].ch = if hash(x as i32, y as i32, 85) > 0.8 { '✦' } else { '·' };
+                    buf[y][x].fg = mix(bg, (215, 225, 245), 0.35 + 0.5 * tw);
                 }
             }
         }
     }
 
-    fn paint_ground(&self, buf: &mut Vec<Vec<String>>, w: usize, h: usize, t_abs: f64) {
+    fn paint_ground(&self, buf: &mut Buf, w: usize, h: usize, t_abs: f64) {
         let ground = self.ground_y.round().clamp(0.0, h.saturating_sub(1) as f64) as usize;
-
+        let (dark, light): (Rgb, Rgb) = match self.season {
+            Season::Spring => ((20, 40, 24), (92, 160, 78)),
+            Season::Summer => ((16, 38, 24), (66, 140, 70)),
+            Season::Autumn => ((40, 28, 22), (176, 108, 52)),
+            Season::Winter => ((84, 98, 116), (214, 226, 238)),
+        };
         for y in ground..h {
+            let d = (y - ground) as f64;
             for x in 0..w {
-                let n = ((x as f64 * 0.31 + y as f64 * 0.17 + t_abs * 0.1).sin() + 1.0) * 0.5;
-
-                let col = match self.season {
-                    Season::Spring => blend((44, 95, 36), (90, 150, 55), n * 0.25),
-                    Season::Summer => blend((38, 105, 35), (80, 135, 40), n * 0.25),
-                    Season::Autumn => blend((82, 62, 34), (150, 92, 38), n * 0.25),
-                    Season::Winter => blend((70, 82, 88), (170, 180, 185), n * 0.34),
+                let (xi, yi) = (x as i32, y as i32);
+                let n = hash(xi, yi, 86);
+                let breeze = 0.5 + 0.5 * (x as f64 * 0.22 - t_abs * 1.5 + d).sin();
+                let ch = match self.season {
+                    Season::Winter => if n > 0.86 { '·' } else { ' ' },
+                    Season::Autumn => ['*', '·', '"', ' ', '.', ' '][(n * 6.0) as usize % 6],
+                    // Blades lean with the breeze; a few flowers in spring.
+                    Season::Spring if n > 0.95 => '✿',
+                    _ => if n > 0.72 { ' ' } else if breeze > 0.62 { '/' } else if n > 0.4 { '|' } else { '"' },
                 };
-
-                let ch = if y == ground {
-                    match self.season {
-                        Season::Winter => '░',
-                        Season::Autumn => if x % 5 == 0 { '·' } else { '▓' },
-                        _ => if x % 7 == 0 { '\'' } else { '▓' },
-                    }
-                } else {
-                    '▓'
-                };
-
-                buf[y][x] = format!("{}{}{}", rgb(col.0, col.1, col.2), ch, RESET);
+                let fg = if ch == '✿' { [(255, 170, 205), (250, 235, 150), (235, 235, 255)][(n * 1000.0) as usize % 3] } else { mix(dark, light, 0.35 + 0.35 * breeze + 0.2 * n) };
+                buf[y][x] = Cell { ch, fg, bg: scale(dark, 1.0 - 0.12 * d) };
             }
         }
     }
 
-    fn paint_moon_or_sun(&self, buf: &mut Vec<Vec<String>>, w: usize, h: usize, t_abs: f64) {
-        if w < 12 || h < 8 {
+    fn paint_moon_or_sun(&self, buf: &mut Buf, w: usize, h: usize, _t_abs: f64) {
+        if w < 24 || h < 10 {
             return;
         }
-
-        let x = match self.season {
-            Season::Spring | Season::Summer => w as i32 - 9,
-            Season::Autumn | Season::Winter => 8,
+        let col: Rgb = match self.season {
+            Season::Autumn => (255, 205, 150),
+            Season::Winter => (215, 230, 250),
+            _ => (245, 240, 210),
         };
-        let y = 3i32;
-
-        let col = match self.season {
-            Season::Spring => (255, 235, 145),
-            Season::Summer => (255, 220, 115),
-            Season::Autumn => (255, 160, 90),
-            Season::Winter => (200, 220, 245),
-        };
-
-        let pulse = ((t_abs * 0.7).sin() + 1.0) * 0.5;
-        for dy in -2..=2 {
-            for dx in -4..=4 {
-                let d = ((dx as f64 / 2.0).powi(2) + (dy as f64).powi(2)).sqrt();
-                let px = x + dx;
-                let py = y + dy;
-                if in_bounds(w, h, px, py) && d < 2.2 {
-                    let ch = if d < 1.15 { '●' } else { '·' };
-                    let c = blend(col, (255, 255, 255), pulse * 0.12);
-                    buf[py as usize][px as usize] = format!("{}{}{}", rgb(c.0, c.1, c.2), ch, RESET);
+        // It stands somewhere else in each season.
+        let x = w as f64 * [0.82, 0.62, 0.22, 0.36][self.season as usize];
+        let y = (h as f64 * 0.17).max(3.0);
+        shine(buf, x, y, (h as f64 * 0.6).min(26.0), col, 0.20);
+        for cy in -2i32..=2 {
+            for cx in -5i32..=5 {
+                let d = ((cx as f64 / 2.0).powi(2) + (cy as f64).powi(2)).sqrt();
+                let (px, py) = (x as i32 + cx, y as i32 + cy);
+                if d < 2.6 && in_bounds(w, h, px, py) {
+                    let cell = &mut buf[py as usize][px as usize];
+                    *cell = Cell { ch: ' ', fg: col, bg: mix(cell.bg, scale(col, 0.95), (2.5 - d).clamp(0.0, 1.0)) };
                 }
             }
         }
     }
 
-    fn paint_seed(&self, buf: &mut Vec<Vec<String>>, w: usize, h: usize, x: f64, y: f64, idx: usize) {
+    fn paint_spirits(&self, buf: &mut Buf) {
+        for s in &self.spirits {
+            let pulse = 0.75 + 0.25 * (s.phase * 2.3).sin();
+            for (i, &(x, y)) in s.trail.iter().enumerate().rev() {
+                let k = 0.75 - i as f64 * 0.14;
+                let (cx, cy) = (x.round() as i32, y.round() as i32);
+                if (cx, cy) != (s.x.round() as i32, s.y.round() as i32) {
+                    put(buf, cx, cy, if i < 2 { '°' } else { '·' }, scale(s.color, k));
+                }
+            }
+            shine(buf, s.x, s.y, 8.0, s.color, 0.42 * pulse);
+            put(buf, s.x.round() as i32, s.y.round() as i32, '●', mix(s.color, (255, 255, 255), 0.55 * pulse));
+        }
+    }
+
+    fn paint_stag(&self, buf: &mut Buf, st: Stag) {
+        let rows = STAG[((self.time * 1.8) as usize) % STAG.len()];
+        let wide = 16;
+        let left = st.x.round() as i32 - wide / 2;
+        let top = self.ground_y.round() as i32 - rows.len() as i32 + 1;
+        shine(buf, st.x, self.ground_y - 3.0, 17.0, (130, 215, 255), 0.36);
+        for (y, row) in rows.iter().enumerate() {
+            for (x, ch) in row.chars().enumerate().filter(|c| c.1 != '.') {
+                let x = if st.right { x as i32 } else { wide - 1 - x as i32 };
+                let ch = match ch {
+                    '/' if !st.right => '\\',
+                    '\\' if !st.right => '/',
+                    '(' if !st.right => ')',
+                    ')' if !st.right => '(',
+                    c => c,
+                };
+                let glow = 0.5 + 0.5 * (self.time * 2.0 + x as f64 * 0.4 + y as f64).sin();
+                put(buf, left + x, top + y as i32, ch, mix((150, 225, 255), (255, 255, 255), glow * 0.7));
+            }
+        }
+    }
+
+    fn paint_seed(&self, buf: &mut Buf, w: usize, h: usize, x: f64, y: f64, idx: usize) {
         let sx = x.round() as i32;
         let sy = y.round() as i32;
         if in_bounds(w, h, sx, sy) {
             let pulse = ((self.time * 4.0 + idx as f64).sin() + 1.0) * 0.5;
             let col = blend((130, 90, 42), (220, 160, 70), pulse * 0.35);
-            buf[sy as usize][sx as usize] = format!("{}◉{}", rgb(col.0, col.1, col.2), RESET);
+            put(buf, sx, sy - 1, '●', col);
+            shine(buf, x, y - 1.0, 5.0, col, 0.3 * pulse);
         }
     }
 
     fn paint_tree(
         &self,
-        buf: &mut Vec<Vec<String>>,
+        buf: &mut Buf,
         w: usize,
         h: usize,
         tree_i: usize,
@@ -625,9 +878,13 @@ impl SpiritGroveMode {
             }
 
             let col = branch_color(seg.depth, self.season, tree.hue_shift);
+            if seg.depth <= 1 {
+                paint_trunk(buf, (seg.x1, seg.y1), (x2, y2), seg.depth == 0);
+                continue;
+            }
             let ch = branch_char(seg.x2 - seg.x1, seg.y2 - seg.y1, seg.depth, self.season);
 
-            draw_seg(buf, w, h, seg.x1, seg.y1, x2, y2, col, ch);
+            draw_seg(buf, seg.x1, seg.y1, x2, y2, col, ch);
         }
 
         if local_t > tree.total_t * 0.72 {
@@ -637,7 +894,7 @@ impl SpiritGroveMode {
 
     fn paint_canopy(
         &self,
-        buf: &mut Vec<Vec<String>>,
+        buf: &mut Buf,
         w: usize,
         h: usize,
         segs: &[Seg],
@@ -672,11 +929,15 @@ impl SpiritGroveMode {
 
             let idx = ((t_abs * 1.4 + seg.x1 * 0.31 + seg.y1 * 0.17) as usize) % leaf_chars.len();
             let col = leaf_color(self.season, hue_shift, gate);
-            buf[y as usize][x as usize] = format!("{}{}{}", rgb(col.0, col.1, col.2), leaf_chars[idx], RESET);
+            put(buf, x, y, leaf_chars[idx], col);
+            // Leaves in shadow behind it, so the crown has some body.
+            if self.season != Season::Winter {
+                shine(buf, x as f64, y as f64, 3.0, col, 0.075);
+            }
         }
     }
 
-    fn paint_fireflies(&self, buf: &mut Vec<Vec<String>>, w: usize, h: usize, t_abs: f64) {
+    fn paint_fireflies(&self, buf: &mut Buf, w: usize, h: usize, t_abs: f64) {
         for f in &self.fireflies {
             let x = f.x.round() as i32;
             let y = f.y.round() as i32;
@@ -692,51 +953,33 @@ impl SpiritGroveMode {
 
             let col = (230, 255, 130);
 
-            buf[y as usize][x as usize] = format!("{}✦{}", rgb(col.0, col.1, col.2), RESET);
+            put(buf, x, y, '·', scale(col, 0.5 + 0.5 * pulse));
+            shine(buf, f.x, f.y, 3.5, col, 0.22 * pulse);
         }
     }
 
-    fn paint_animal(&self, buf: &mut Vec<Vec<String>>, w: usize, h: usize, animal: Animal) {
-        let x = animal.x.round() as i32;
-        let y = animal.y.round() as i32;
-        let hop = animal.phase.sin().round() as i32;
-
-        let (body, head, color) = match animal.kind {
-            AnimalKind::Fox => ('◆', '›', (210, 95, 35)),
-            AnimalKind::Rabbit => ('•', 'ᵔ', (210, 205, 190)),
-            AnimalKind::Deer => ('◖', 'ᐧ', (165, 105, 55)),
+    fn paint_animal(&self, buf: &mut Buf, animal: Animal) {
+        // Facing right, then facing left; the legs take turns.
+        let step = animal.phase.sin() > 0.0;
+        let right = animal.vx >= 0.0;
+        let (rows, color): (&[&str], Rgb) = match (animal.kind, right, step) {
+            (AnimalKind::Fox, true, true) => (&["~,__^>", " /  \\ "], (232, 120, 52)),
+            (AnimalKind::Fox, true, false) => (&["~,__^>", " \\  / "], (232, 120, 52)),
+            (AnimalKind::Fox, false, true) => (&["<^__,~", " /  \\ "], (232, 120, 52)),
+            (AnimalKind::Fox, false, false) => (&["<^__,~", " \\  / "], (232, 120, 52)),
+            (AnimalKind::Rabbit, true, _) => (&[" //", "o_)"], (226, 220, 206)),
+            (AnimalKind::Rabbit, false, _) => (&["\\\\ ", "(_o"], (226, 220, 206)),
+            (AnimalKind::Deer, true, true) => (&["     Y ", " ,--/o>", " |\\ /| "], (196, 138, 84)),
+            (AnimalKind::Deer, true, false) => (&["     Y ", " ,--/o>", " /| |\\ "], (196, 138, 84)),
+            (AnimalKind::Deer, false, true) => (&[" Y     ", "<o\\--, ", " |\\ /| "], (196, 138, 84)),
+            (AnimalKind::Deer, false, false) => (&[" Y     ", "<o\\--, ", " /| |\\ "], (196, 138, 84)),
         };
-
-        let dir = if animal.vx >= 0.0 { 1 } else { -1 };
-
-        if in_bounds(w, h, x, y - hop) {
-            buf[(y - hop) as usize][x as usize] = format!("{}{}{}", rgb(color.0, color.1, color.2), body, RESET);
-        }
-
-        if in_bounds(w, h, x + dir, y - hop) {
-            buf[(y - hop) as usize][(x + dir) as usize] =
-                format!("{}{}{}", rgb(color.0, color.1, color.2), head, RESET);
-        }
-    }
-
-    fn paint_season_indicator(&self, buf: &mut Vec<Vec<String>>, w: usize, h: usize, t_abs: f64) {
-        if w < 12 || h < 2 {
-            return;
-        }
-
-        let (col, count) = match self.season {
-            Season::Spring => ((120, 230, 120), 1),
-            Season::Summer => ((230, 255, 130), 2),
-            Season::Autumn => ((240, 150, 70), 3),
-            Season::Winter => ((185, 220, 255), 4),
-        };
-
-        for i in 0..count {
-            let pulse = ((t_abs * 2.2 + i as f64).sin() + 1.0) * 0.5;
-            let c = blend(col, (255, 255, 255), pulse * 0.20);
-            let x = 2 + i as i32 * 2;
-            if in_bounds(w, h, x, 1) {
-                buf[1][x as usize] = format!("{}●{}", rgb(c.0, c.1, c.2), RESET);
+        let hop = if matches!(animal.kind, AnimalKind::Rabbit) && step { 1 } else { 0 };
+        let left = animal.x.round() as i32 - rows[0].len() as i32 / 2;
+        let top = self.ground_y.round() as i32 - rows.len() as i32 + 1 - hop;
+        for (y, row) in rows.iter().enumerate() {
+            for (x, ch) in row.chars().enumerate().filter(|c| c.1 != ' ') {
+                put(buf, left + x as i32, top + y as i32, ch, color);
             }
         }
     }
@@ -745,9 +988,7 @@ impl SpiritGroveMode {
 // ── Low-level helpers ────────────────────────────────────────────────────────
 
 fn draw_seg(
-    buf: &mut Vec<Vec<String>>,
-    w: usize,
-    h: usize,
+    buf: &mut Buf,
     x1: f64,
     y1: f64,
     x2: f64,
@@ -764,9 +1005,27 @@ fn draw_seg(
         let x = (x1 + dx * t).round() as i32;
         let y = (y1 + dy * t).round() as i32;
 
-        if in_bounds(w, h, x, y) {
-            buf[y as usize][x as usize] =
-                format!("{}{}{}", rgb(col.0, col.1, col.2), ch, RESET);
+        put(buf, x, y, ch, col);
+    }
+}
+
+/// A trunk or a thick branch: bark with colour behind it.
+fn paint_trunk(buf: &mut Buf, from: (f64, f64), to: (f64, f64), main: bool) {
+    let rows = (to.1 - from.1).abs().ceil().max(1.0) as i32;
+    for i in 0..=rows {
+        let t = i as f64 / rows as f64;
+        let (x, y) = (from.0 + (to.0 - from.0) * t, (from.1 + (to.1 - from.1) * t).round() as i32);
+        let half = if main { 1.5 - 0.6 * t } else { 0.75 };
+        for cx in (x - half).round() as i32..=(x + half).round() as i32 {
+            if y >= 0 && cx >= 0 {
+                if let Some(cell) = buf.get_mut(y as usize).and_then(|r| r.get_mut(cx as usize)) {
+                    let n = hash(cx, y, 88);
+                    let lit = if (cx as f64) < x { 1.25 } else { 0.85 };
+                    cell.bg = scale((52, 36, 28), lit);
+                    cell.fg = scale((96, 68, 48), lit);
+                    cell.ch = if n > 0.6 { '|' } else if n > 0.35 { ':' } else { ' ' };
+                }
+            }
         }
     }
 }

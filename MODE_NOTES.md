@@ -21,8 +21,8 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Ideas: pixel blocks instead of text, with depth shading in the water; random sand castles, boats passing, a bird diving for a fish.
 
 ### Biome Colony — Alien terrarium ecosystem
-- Verdict: keep
-- Color: no tint (rainbow wash)
+- Verdict: keep (done)
+- The purple squares are now small caves with glowing crystals.
 
 ### Bounce — Kinetic physics simulation
 *Seen: the net behind the balls is still there (phase 4 removes it).*
@@ -68,12 +68,8 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Settings: hide Pixel style (Square / Sine means nothing for text); give it its own settings
 
 ### Metaballs — Lava-lamp organic blobs
-*Seen: cone-shaped highlight on each ball (phase 4 fixes it).*
-- Verdict:
-- Color:
-- Settings:
-- Ideas:
-- Size:
+- Verdict: keep, a favourite (done)
+- Now two styles: Floating (unchanged) and Lava lamp, which replaces the separate Lava Lamp mode. Settings: balls, lamps, wax colour.
 
 ### Retro Racer — Endless race (was Neon Subway)
 - Verdict: fix (redesign)
@@ -86,16 +82,14 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Verdict: remove (phase 4)
 
 ### Rain — Storm with lightning
-- Verdict: keep, looks good
+- Verdict: keep (done)
+- New Grass field scene: gusts roll over the grass, lightning lights the hills. Settings: scene, lightning, wind.
 
 ### Rebirth City — City destruction and regrowth
-*Seen: same rainbow wash as Landscape.*
-- Verdict: keep
-- Color: no tint (rainbow wash)
+- Verdict: on hold, not decided. Idea: Monster City, or a village that regrows.
 
 ### Stars — Hyperspace particle field
-*Seen: mostly empty black with a few small ships; little to look at.*
-- Verdict: keep, looks good
+- Verdict: on hold, not decided. Oscar likes the explosions and the falling stars.
 
 ### Sky Harbor — Floating islands with airships
 *Seen: same rainbow wash as Landscape.*
@@ -142,12 +136,8 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Done: rebuilt and renamed (was Langton's Ants; the old name still opens it). Five ant jobs in one `ROLES` table, rooms with a purpose, limits on growth so the dirt never runs out, soldiers against invaders, birds, boot stomps, earthquakes and floods. Settings for start, time of day, colony size, growth speed, disasters, birds and invaders, scent trails.
 
 ### Boid Flock — Flocking birds with obstacles
-*Seen: dots are faint (phase 4 makes them more visible).*
-- Verdict:
-- Color:
-- Settings:
-- Ideas:
-- Size:
+- Verdict: keep (done)
+- Birds over a sunset with a hawk by default; Dots is the old look. Settings: style, flock size, time of day, hawk.
 
 ### Reaction Diffusion — Chemical reaction simulation
 - Verdict: keep
@@ -160,10 +150,9 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Ideas:
 - Size:
 
-### Street Parallax — City street with parallax layers
-*Seen (code): every window re-rolls lit/unlit about every 4 seconds (`street_parallax.rs:671`), so the whole skyline flickers at once.*
-- Verdict: fix
-- Ideas: each building gets a fixed grid of windows sized from its width, stored with the building so it scrolls with it. About 65% start lit. Each window rarely flips on/off.
+### Street Parallax — A drive through the city, one district after another
+- Verdict: keep (done)
+- Rebuilt as a drive that follows one car through five districts, with traffic lights. Settings: car, time of day, weather, traffic, driving speed.
 
 ### Factory Supply Run — Dynamic factory supply chain simulation
 *Seen (code): traps never kill. A bot near an active trap only slows down, and a brave bot walks straight through (`factory_supply_run.rs:528`).*
@@ -182,15 +171,15 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - New (done). The layout and its drawing are in `src/town.rs`, the people in `castle_village.rs`. Farmers, merchants, a smith, a baker, children and guards follow the time of day. Events, one at a time: caravan, feast, parade, wedding, rain (snow in winter). Settings: view (whole town, close-up, switch between), time of day, day length, villagers, season, events.
 
 ### Spirit Grove — Mystical grove with floating spirits
-*Seen: slow to fill in at the start.*
-- Verdict: keep
-
-### Lava Lamp — Classic lava lamp simulation
-- Verdict: keep
+- Verdict: keep (done)
+- Still drawn in letters. Added spirits that drift and dance in a ring, a stag made of light, trunks and mist. Settings: season, spirits.
 
 ### Potion Lab — Alchemy lab with bubbling potions
 - Verdict: keep (done)
 - Rebuilt: the haze was see-through painting inside the mode, not the theme. Solid room, shelf potions that bubble, fizz, glow or smoke, a cat, six redrawn results. Settings: potion colour, brewing speed.
+
+### Clock Tower — The real time, and the wheels that count it
+- New mode (done). The seconds, minutes and hours wheels each move only when their hand does; figures and a bell on the hour. Settings: view, clock, figures, numbers.
 
 ---
 

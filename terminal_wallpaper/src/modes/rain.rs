@@ -1,10 +1,14 @@
 // ===== src/modes/rain.rs =====
 //
 // Rain columns, splash particles, rolling thunder flashes, and forked lightning.
+//
+// Two scenes: rain falling in the dark, drawn with text here, and a storm
+// over a grass field (see rain_field.rs).
 
 use crate::ansi::{rgb, RESET};
 use crate::color::ColorProvider;
-use crate::mode_base::Mode;
+use crate::mode_base::{Mode, Param};
+use crate::modes::rain_field::RainField;
 use rand::RngExt;
 
 struct Droplet {
@@ -36,7 +40,13 @@ pub struct RainMode {
     thunder_glow:        f64,
     bg_flash:            f64,
     initialized:         bool,
+    scene:               usize,
+    lightning:           bool,
+    wind:                f64,
+    field:               RainField,
 }
+
+const SCENES: &[&str] = &["Dark", "Grass field"];
 
 impl RainMode {
     pub fn new(speed: f64, _color: ColorProvider) -> Self {
@@ -46,6 +56,8 @@ impl RainMode {
             lightning_timer: 0.0, lightning_interval: 0.0,
             thunder_glow: 0.0, bg_flash: 0.0,
             initialized: false,
+            scene: 0, lightning: true, wind: 1.0,
+            field: RainField::default(),
         }
     }
 
@@ -94,7 +106,12 @@ impl Mode for RainMode {
     fn update(&mut self, dt: f64, width: u16, height: u16, _t: f64) {
         let w = width  as usize;
         let h = height as usize;
-        if !self.initialized { self.init(w, h); return; }
+        if self.scene == 1 {
+            self.field.update((dt * self.speed).min(0.1), w, h * 2, self.wind, self.lightning);
+            return;
+        }
+        // A new window width needs a new set of columns.
+        if !self.initialized || self.columns.len() != w { self.init(w, h); return; }
         let dt = dt * self.speed;
         let mut rng = rand::rng();
 
@@ -115,7 +132,7 @@ impl Mode for RainMode {
 
         // ── Lightning ─────────────────────────────────────────────────────
         self.lightning_timer -= dt;
-        if self.lightning_timer <= 0.0 {
+        if self.lightning && self.lightning_timer <= 0.0 && w > 8 {
             self.spawn_lightning(w, h, &mut rng);
         }
         for b in &mut self.bolts { b.age += dt; }
@@ -128,6 +145,9 @@ impl Mode for RainMode {
     fn render(&self, width: u16, height: u16, t_abs: f64) -> String {
         let w = width  as usize;
         let h = height as usize;
+        if self.scene == 1 {
+            return self.field.render(w, h * 2, self.wind);
+        }
         let mut buf = vec![vec![String::from(" "); w]; h];
 
         // ── Sky background flash from lightning ────────────────────────────
@@ -210,5 +230,22 @@ impl Mode for RainMode {
         }
 
         buf.into_iter().map(|r| r.join("")).collect::<Vec<_>>().join("\n")
+    }
+
+    fn params(&self) -> Vec<Param> {
+        vec![
+            Param::choice("scene", "Scene", SCENES, self.scene),
+            Param::toggle("lightning", "Lightning", self.lightning),
+            Param::slider("wind", "Wind", 0.2, 1.6, 0.1, self.wind).in_group("Grass field"),
+        ]
+    }
+
+    fn set_param(&mut self, id: &str, v: f64) {
+        match id {
+            "scene" => self.scene = (v as usize).min(SCENES.len() - 1),
+            "lightning" => self.lightning = v >= 0.5,
+            "wind" => self.wind = v.clamp(0.2, 1.6),
+            _ => {}
+        }
     }
 }

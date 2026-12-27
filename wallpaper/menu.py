@@ -10,77 +10,61 @@ import random
 
 # ----------------- Menu helpers -----------------
 def ask_mode() -> str:
+    # In alphabetical order; the numbers are counted from it.
     modes = [
-        ("1",  "scroll",     "fake commands + logs"),
-        ("2",  "wave-full",  "full-screen wave"),
-        ("3",  "wave-line",  "slithering line"),
-        ("4",  "matrix",     "falling digits"),
-        ("5",  "fireworks",  "vertical rockets"),
-        ("6",  "bursts",     "random explosions"),
-        ("7",  "stars",      "diagonal shooting stars"),
-        ("8",  "orbs",       "colliding orbs"),
-        ("9",  "bounce",     "gravity balls"),
-        ("10", "pendulum",   "double-pendulum trace"),
-        ("11", "pulse",      "expanding rings"),
-        ("12", "worm-field", "flowing worm trails"),
-        ("13", "orbitals",  "moving orbiting particles"),
-        ("14", "sand",      "falling sand piles"),
-        ("15", "nebula",   "swirling space clouds"),
-        ("16", "fire",     "campfire / torch flames"),
-        ("17", "village",  "tiny villages growing & fighting"),
-        ("18", "meteors", "meteor shower + fragments"),
-        ("19", "fishtank", "aquarium with fish + bubbles"),
+        ("bounce",      "gravity balls"),
+        ("bursts",      "random explosions"),
+        ("fire",        "campfire / torch flames"),
+        ("fireworks",   "vertical rockets"),
+        ("fishtank",    "aquarium with fish + bubbles"),
+        ("matrix",      "falling digits"),
+        ("meteors",     "meteor shower + fragments"),
+        ("nebula",      "swirling space clouds"),
+        ("orbitals",    "moving orbiting particles"),
+        ("orbs",        "colliding orbs"),
+        ("pendulum",    "double-pendulum trace"),
+        ("pulse",       "expanding rings"),
+        ("sand",        "falling sand piles"),
+        ("scroll",      "fake commands + logs"),
+        ("stars",       "diagonal shooting stars"),
+        ("village",     "tiny villages growing & fighting"),
+        ("wave-full",   "full-screen wave"),
+        ("wave-line",   "slithering line"),
+        ("worm-field",  "flowing worm trails"),
     ]
 
     print()
     print(FG_TITLE + BOLD + "=== Select Animation Mode ===" + RESET)
     print(DIM + "Type a number, a mode name, or 'q' to quit.\n" + RESET)
 
-    for idx, name, desc in modes:
+    for idx, (name, desc) in enumerate(modes, start=1):
         print(f"  {FG_INDEX}{idx:>2}){RESET} {BOLD}{name:<11}{RESET} "
               f"{DIM}({desc}){RESET}")
 
     # Map all valid inputs to canonical mode names
     alias_map = {
-        # 1: scroll
-        "1": "scroll", "scroll": "scroll", "s": "scroll",
-        # 2: wave_full
-        "2": "wave_full", "wave-full": "wave_full", "wf": "wave_full",
-        # 3: wave_line
-        "3": "wave_line", "wave-line": "wave_line", "wl": "wave_line", "line": "wave_line",
-        # 4: matrix
-        "4": "matrix", "m": "matrix", "matrix": "matrix",
-        # 5: fireworks
-        "5": "fireworks", "fw": "fireworks", "firework": "fireworks", "fireworks": "fireworks",
-        # 6: bursts
-        "6": "bursts", "burst": "bursts", "b": "bursts",
-        # 7: stars
-        "7": "stars", "star": "stars",
-        # 8: orbs
-        "8": "orbs", "orb": "orbs",
-        # 9: bounce
-        "9": "bounce", "bounce": "bounce", "ball": "bounce", "balls": "bounce",
-        # 10: pendulum
-        "10": "pendulum", "pendulum": "pendulum", "pend": "pendulum",
-        # 11: pulse
-        "11": "pulse", "pulse": "pulse", "rings": "pulse", "ring": "pulse",
-        # 12: worm-field
-        "12": "worm", "worm": "worm", "worms": "worm", "worm-field": "worm",
-        # 13: orbitals
-        "13": "orbitals", "orbitals": "orbitals", "orbit": "orbitals",
-        # 14: sand
-        "14": "sand", "sand": "sand", "sandfall": "sand",
-        # 15: nebula
-        "15": "nebula", "nebula": "nebula",
-        # 16: fire
-        "16": "fire", "campfire": "fire", "flame": "fire",
-        # 17: village
-        "17": "village", "villages": "village", "worldbox": "village",
-        # 18: meteor shower
-        "18": "meteors", "meteors": "meteors", "meteor": "meteors", "meteor-shower": "meteors", "shower": "meteors",
-        # 19: fish tank
-        "19": "fishtank", "fishtank": "fishtank", "fish-tank": "fishtank", "fish": "fishtank", "aquarium": "fishtank",
+        "scroll": "scroll", "s": "scroll",
+        "wave-full": "wave_full", "wf": "wave_full",
+        "wave-line": "wave_line", "wl": "wave_line", "line": "wave_line",
+        "m": "matrix", "matrix": "matrix",
+        "fw": "fireworks", "firework": "fireworks", "fireworks": "fireworks",
+        "burst": "bursts", "b": "bursts",
+        "star": "stars",
+        "orb": "orbs",
+        "bounce": "bounce", "ball": "bounce", "balls": "bounce",
+        "pendulum": "pendulum", "pend": "pendulum",
+        "pulse": "pulse", "rings": "pulse", "ring": "pulse",
+        "worm": "worm", "worms": "worm", "worm-field": "worm",
+        "orbitals": "orbitals", "orbit": "orbitals",
+        "sand": "sand", "sandfall": "sand",
+        "nebula": "nebula",
+        "campfire": "fire", "flame": "fire",
+        "villages": "village", "worldbox": "village",
+        "meteors": "meteors", "meteor": "meteors", "meteor-shower": "meteors", "shower": "meteors",
+        "fishtank": "fishtank", "fish-tank": "fishtank", "fish": "fishtank", "aquarium": "fishtank",
     }
+    for idx, (name, _) in enumerate(modes, start=1):
+        alias_map[str(idx)] = alias_map.setdefault(name, name.replace("-", "_"))
 
     while True:
         choice = input(FG_INPUT + "> " + RESET).strip().lower()

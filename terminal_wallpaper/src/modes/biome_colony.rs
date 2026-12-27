@@ -189,8 +189,8 @@ impl Mode for BiomeColonyMode {
             paint_terrain_column(&mut pix, x, ground, ph, self.time);
             paint_roots_column(&mut pix, x, ground, ph, self.terrain_seed, self.time);
             paint_water_column(&mut pix, x, ground, ph, self.time);
-            paint_crystals_column(&mut pix, x, ground, ph, self.terrain_seed, self.time);
         }
+        paint_crystal_caves(&mut pix, w, ph, self.terrain_seed, self.time);
 
         for spore in &self.spores {
             paint_spore(&mut pix, w, ph, spore, self.time);
@@ -347,15 +347,63 @@ fn paint_water_column(pix: &mut Pix, x: usize, ground: usize, ph: usize, time: f
     }
 }
 
-fn paint_crystals_column(pix: &mut Pix, x: usize, ground: usize, ph: usize, seed: f64, time: f64) {
-    for y in ground + 10..ph.saturating_sub(2) {
-        let h = hash01((x / 3) as f64 * 12.1 + (y / 5) as f64 * 8.3 + seed);
-        if h > 0.985 {
-            let pulse = ((time * 2.5 + h * TAU).sin() + 1.0) * 0.5;
-            let col = blend((80, 90, 180), (190, 120, 255), pulse);
+/// Small caves with a cluster of crystals growing on the floor of each.
+fn paint_crystal_caves(pix: &mut Pix, w: usize, ph: usize, seed: f64, time: f64) {
+    const COLORS: &[(Rgb, Rgb)] =
+        &[((96, 62, 190), (214, 170, 255)), ((36, 110, 190), (150, 230, 255)), ((170, 50, 140), (255, 170, 230))];
+    let size = (ph as f64 / 80.0).clamp(0.5, 2.5);
+    // Below the lowest the ground can ever dip, so a cave is never cut open.
+    let floor = ph as f64 * 0.97;
+    let room = floor - ph as f64 * 0.79;
+    if room < 5.0 {
+        return;
+    }
+    let every = 27.0 * size;
+    for i in 0..(w as f64 / every).ceil() as i32 {
+        let n = |k: f64| hash01(seed + i as f64 * 13.7 + k);
+        let cx = (i as f64 + 0.25 + 0.5 * n(1.0)) * every;
+        let half = (6.5 + 4.0 * n(2.0)) * size;
+        let base = floor - n(3.0) * room * 0.12;
+        let tall = room * (0.72 + 0.2 * n(4.0));
+        let (dark, bright) = COLORS[(n(5.0) * COLORS.len() as f64) as usize % COLORS.len()];
+        let pulse = 0.5 + 0.5 * (time * 0.9 + n(6.0) * TAU).sin();
 
-            for dy in -2..=2 {
-                set_blend(pix, x + 1, ph, x as i32, y as i32 + dy, col, 0.80 - dy.abs() as f64 * 0.12);
+        // The hollow, lit by its crystals.
+        for y in (base - tall) as i32..=base as i32 {
+            for x in (cx - half) as i32 - 1..=(cx + half) as i32 + 1 {
+                let (dx, dy) = ((x as f64 - cx) / half, (base - y as f64) / tall);
+                let rough = 0.12 * hash01(x as f64 * 3.1 + y as f64 * 7.7 + seed);
+                let d = dx * dx + dy * dy + rough;
+                if d < 1.0 {
+                    let col = blend((9, 8, 18), dark, (1.0 - d) * (0.30 + 0.25 * pulse));
+                    set_blend(pix, w, ph, x, y, col, 0.95);
+                } else if d < 1.35 {
+                    set_blend(pix, w, ph, x, y, dark, (1.35 - d) * 0.5);
+                }
+            }
+        }
+        // The crystals fan out from one spot, the tallest in the middle.
+        for (k, &(tilt, len)) in [(-0.75, 0.42), (0.80, 0.46), (-0.38, 0.62), (0.42, 0.68), (0.03, 0.88)].iter().enumerate() {
+            let len = tall * len * (0.85 + 0.2 * n(7.0 + k as f64));
+            let root = cx + tilt * half * 0.40;
+            let thick = (1.5 * size).max(0.9);
+            for j in 0..=(len * 1.4) as i32 {
+                let t = j as f64 / (len * 1.4).max(1.0);
+                // Straight sides, then a point.
+                let wide = if t < 0.62 { thick } else { thick * (1.0 - t) / 0.38 };
+                let mx = root + tilt * len * 0.62 * t;
+                let y = (base - len * t).round() as i32;
+                let glint = (1.0 - ((t - (time * 0.22 + n(20.0 + k as f64)).fract() * 1.8) * 9.0).abs()).max(0.0);
+                for dx in -(wide.ceil() as i32)..=wide.ceil() as i32 {
+                    let e = dx as f64;
+                    if e.abs() > wide + 0.3 {
+                        continue;
+                    }
+                    // A light face, a dark face and a bright ridge between.
+                    let face = if e < -0.4 { 0.62 } else if e < 0.5 { 0.95 } else { 0.22 };
+                    let col = blend(blend(dark, bright, face), (255, 255, 255), glint * 0.55 + 0.10 * pulse);
+                    set_blend(pix, w, ph, (mx + e).round() as i32, y, darken(col, 0.30 * (1.0 - t) * (1.0 - pulse * 0.5)), 0.96);
+                }
             }
         }
     }

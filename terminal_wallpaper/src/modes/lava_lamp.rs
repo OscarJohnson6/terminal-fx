@@ -1,836 +1,344 @@
 // ===== src/modes/lava_lamp.rs =====
 //
-// LavaLampMode
+// The lava lamps of the Metaballs mode (its "Lava lamp" style).
 //
-// A smooth lava lamp wallpaper mode.
-// This is intentionally different from a generic metaballs field:
-//   - Visible glass lamp capsule.
-//   - Wax blobs heat up near the bottom, rise, cool near the top, then sink.
-//   - Small bubbles and shimmer particles.
-//   - Heating coil / base glow.
-//   - Theme-aware color palette without full-screen rainbow wash.
-//
-// Suggested registry:
-//
-// In src/modes/mod.rs:
-//   pub mod lava_lamp;
-//
-// In mode_registry.rs descriptor imports:
-//   lava_lamp::LavaLampMode,
-//
-// Descriptor:
-//   impl ModeDescriptor for LavaLampMode {
-//       const ID:   &'static str = "lava_lamp";
-//       const NAME: &'static str = "Lava Lamp";
-//       const DESC: &'static str = "Wax blobs rising inside glass";
-//       const FPS:  u32          = 50;
-//   }
-//
-// In register_all!:
-//   lava_lamp::LavaLampMode,
+// Wax warms up at the bottom, rises, cools at the top and sinks again.
+// It is drawn as metaballs, but only on the pixels inside the glass, so
+// nothing can ever show outside the lamp.
 
-use crate::color::ColorProvider;
-use crate::mode_base::Mode;
-use crate::pixel::{Pix, Rgb, blend, in_bounds, rows_to_text, set_blend, smoothstep};
+use crate::pixel::{Canvas, Layer, Rgb, add, mix, scale, smoothstep};
 use rand::RngExt;
 use std::f64::consts::TAU;
 
+pub const COLORS: &[&str] = &["Pink", "Lava", "Blue", "Green", "Purple"];
 
-#[derive(Clone, Copy)]
+/// Wax near the bulb, wax at the top, and the liquid.
+const WAX: &[(Rgb, Rgb, Rgb)] = &[
+    ((255, 130, 150), (235, 45, 140), (62, 14, 58)),
+    ((255, 190, 70), (235, 60, 25), (70, 18, 12)),
+    ((120, 225, 255), (40, 95, 235), (12, 22, 74)),
+    ((205, 255, 110), (30, 185, 90), (8, 48, 40)),
+    ((235, 150, 255), (120, 60, 230), (34, 16, 74)),
+];
+
+/// Wax is solid where the field is above this: exactly at a lone blob's
+/// own radius.
+const EDGE: f64 = 0.421_875;
+
 struct Blob {
+    /// Across the glass, -1 to 1.
     x: f64,
+    /// Down the glass, 0 to 1.
     y: f64,
-    vx: f64,
     vy: f64,
-    rx: f64,
-    ry: f64,
+    /// Compared with the lamp's half width.
+    r: f64,
     heat: f64,
     phase: f64,
-    color: Rgb,
-    split_timer: f64,
 }
 
-#[derive(Clone, Copy)]
-struct Bubble {
-    x: f64,
-    y: f64,
-    r: f64,
-    vy: f64,
-    phase: f64,
-    life: f64,
-    max_life: f64,
-}
-
-#[derive(Clone, Copy)]
-struct Spark {
-    x: f64,
-    y: f64,
-    vx: f64,
-    vy: f64,
-    life: f64,
-    max_life: f64,
-    color: Rgb,
-}
-
-#[derive(Clone, Copy)]
-struct LampGeom {
+/// Where one lamp stands, in pixels.
+struct Shape {
     cx: f64,
     top: f64,
-    bottom: f64,
-    max_w: f64,
-    neck_w: f64,
-    base_y: f64,
+    height: f64,
+    half: f64,
 }
 
-pub struct LavaLampMode {
-    speed: f64,
+impl Shape {
+    fn glass(&self) -> (f64, f64) {
+        (self.top + self.height * 0.13, self.top + self.height * 0.74)
+    }
 
-    time: f64,
+    /// Half the width of the glass, `t` of the way down it.
+    fn glass_half(&self, t: f64) -> f64 {
+        self.half * (0.52 + 0.48 * smoothstep(0.0, 0.80, t) - 0.14 * smoothstep(0.80, 1.0, t))
+    }
+
+    /// Half the width of the whole lamp at a row, and whether it is metal.
+    fn outline(&self, y: f64) -> Option<(f64, bool)> {
+        let (g0, g1) = self.glass();
+        let foot = self.top + self.height;
+        if y < self.top || y > foot {
+            None
+        } else if y < g0 {
+            Some((self.half * (0.34 + 0.20 * (y - self.top) / (g0 - self.top)), true))
+        } else if y <= g1 {
+            Some((self.glass_half((y - g0) / (g1 - g0)), false))
+        } else {
+            // In to a waist, then out to a wide foot.
+            let t = (y - g1) / (foot - g1);
+            let k = if t < 0.45 { 0.90 - 0.38 * smoothstep(0.0, 0.45, t) } else { 0.52 + 0.50 * smoothstep(0.45, 1.0, t) };
+            Some((self.half * k, true))
+        }
+    }
+}
+
+struct Lamp {
+    shape: Shape,
+    color: usize,
     blobs: Vec<Blob>,
-    bubbles: Vec<Bubble>,
-    sparks: Vec<Spark>,
-
-    last_dims: Option<(u16, u16)>,
 }
 
-impl LavaLampMode {
-    pub fn new(speed: f64, _color_provider: ColorProvider) -> Self {
-        Self {
-            speed,
-            time: 0.0,
-            blobs: Vec::new(),
-            bubbles: Vec::new(),
-            sparks: Vec::new(),
-            last_dims: None,
-        }
-    }
-
-    fn reset_scene(&mut self, width: u16, height: u16) {
-        let mut rng = rand::rng();
-        let geom = lamp_geom(width, height);
-
-        self.time = 0.0;
-        self.blobs.clear();
-        self.bubbles.clear();
-        self.sparks.clear();
-
-        let blob_count = if width < 80 { 9 } else { 14 };
-
-        for i in 0..blob_count {
-            let y_frac = rng.random_range(0.08..0.92);
-            let y = geom.top + (geom.bottom - geom.top) * y_frac;
-            let half_w = lamp_half_width(&geom, y) * 0.72;
-
-            let palette = wax_palette();
-            let color = palette[rng.random_range(0..palette.len())];
-
-            self.blobs.push(Blob {
-                x: geom.cx + rng.random_range(-half_w..half_w),
-                y,
-                vx: rng.random_range(-2.0..2.0),
-                vy: rng.random_range(-7.0..7.0),
-                rx: rng.random_range(3.5..8.5),
-                ry: rng.random_range(3.0..9.5),
-                heat: rng.random_range(0.15..0.95),
-                phase: rng.random_range(0.0..TAU) + i as f64,
-                color,
-                split_timer: rng.random_range(4.0..13.0),
-            });
-        }
-
-        for _ in 0..18 {
-            self.spawn_bubble(width, height);
-        }
-
-        self.last_dims = Some((width, height));
-    }
-
-    fn spawn_bubble(&mut self, width: u16, height: u16) {
-        if self.bubbles.len() > 80 {
-            return;
-        }
-
-        let mut rng = rand::rng();
-        let geom = lamp_geom(width, height);
-        let y = rng.random_range(geom.bottom - 7.0..geom.bottom - 1.0);
-        let half_w = lamp_half_width(&geom, y) * 0.55;
-
-        let life = rng.random_range(2.2..6.0);
-
-        self.bubbles.push(Bubble {
-            x: geom.cx + rng.random_range(-half_w..half_w),
-            y,
-            r: rng.random_range(0.6..1.7),
-            vy: rng.random_range(5.0..12.0),
-            phase: rng.random_range(0.0..TAU),
-            life,
-            max_life: life,
-        });
-    }
-
-    fn spawn_spark(&mut self, x: f64, y: f64, color: Rgb) {
-        if self.sparks.len() > 130 {
-            return;
-        }
-
-        let mut rng = rand::rng();
-        let life = rng.random_range(0.35..1.1);
-
-        self.sparks.push(Spark {
-            x,
-            y,
-            vx: rng.random_range(-3.0..3.0),
-            vy: rng.random_range(-8.0..-2.0),
-            life,
-            max_life: life,
-            color,
-        });
-    }
+pub struct LavaLamps {
+    time: f64,
+    lamps: Vec<Lamp>,
+    room: Option<Layer>,
+    /// What the room was built for: size, lamps, colour and blobs.
+    built: (usize, usize, usize, usize, usize),
 }
 
-impl Mode for LavaLampMode {
-    fn update(&mut self, dt: f64, width: u16, height: u16, _t_abs: f64) {
-        if self.last_dims != Some((width, height)) || self.blobs.is_empty() {
-            self.reset_scene(width, height);
-        }
+impl LavaLamps {
+    pub fn new() -> Self {
+        Self { time: 0.0, lamps: Vec::new(), room: None, built: (0, 0, 0, 0, 0) }
+    }
 
-        let dt = (dt * self.speed).min(0.05);
+    pub fn update(&mut self, dt: f64, w: usize, h: usize, lamps: usize, color: usize, blobs: usize) {
+        let want = (w, h, lamps, color, blobs);
+        if self.built != want || self.room.is_none() {
+            self.build(w, h, lamps, color, blobs);
+            self.built = want;
+        }
         self.time += dt;
+        for lamp in &mut self.lamps {
+            flow(&mut lamp.blobs, dt, self.time);
+        }
+    }
 
-        let geom = lamp_geom(width, height);
-        let lamp_h = (geom.bottom - geom.top).max(1.0);
+    fn build(&mut self, w: usize, h: usize, lamps: usize, color: usize, blobs: usize) {
         let mut rng = rand::rng();
+        let (wf, hf) = (w as f64, h as f64);
+        let table = (hf * 0.86).round();
+        let height = (table + hf * 0.05) - hf * 0.05;
+        let half = (height * 0.18).min(wf * 0.30).max(2.0);
+        // Only as many as there is room for.
+        let count = lamps.min(((wf / (half * 3.4)) as usize).max(1));
+        self.lamps = (0..count)
+            .map(|i| {
+                // With three, the middle one is the tallest and the first colour.
+                let from_middle = if count == 3 { [1, 0, 2][i] } else { i };
+                let k = if from_middle == 0 { 1.0 } else { 0.84 };
+                let foot = table + hf * 0.05;
+                let shape = Shape {
+                    cx: (wf * (i as f64 + 0.5) / count as f64).round(),
+                    top: (foot - height * k).round(),
+                    height: height * k,
+                    half: half * k,
+                };
+                let blobs = (0..blobs)
+                    .map(|_| Blob {
+                        x: rng.random_range(-0.5..0.5),
+                        y: rng.random_range(0.12..0.95),
+                        vy: 0.0,
+                        r: rng.random_range(0.24..0.50),
+                        heat: rng.random_range(0.2..0.8),
+                        phase: rng.random_range(0.0..TAU),
+                    })
+                    .collect();
+                Lamp { shape, color: (color + from_middle) % WAX.len(), blobs }
+            })
+            .collect();
+        self.room = Some(paint_room(w, h, table, &self.lamps));
+    }
 
-        for i in 0..self.blobs.len() {
-            let can_split = self.blobs.len() < 24;
-            let mut split_now = false;
-            let mut spark_at: Option<(f64, f64, Rgb)> = None;
+    pub fn render(&self, w: usize, h: usize) -> Option<Canvas> {
+        let room = self.room.as_ref().filter(|r| r.w == w && r.h == h)?;
+        let mut c = Canvas::from_layer(room);
+        for lamp in &self.lamps {
+            paint_wax(&mut c, lamp, self.time);
+        }
+        Some(c)
+    }
+}
 
-            {
-                let blob = &mut self.blobs[i];
-
-                let depth = ((blob.y - geom.top) / lamp_h).clamp(0.0, 1.0);
-
-                // Heat rises near the bottom and fades near the top.
-                let bottom_heat = smoothstep(0.46, 1.0, depth);
-                let top_cool = 1.0 - smoothstep(0.0, 0.40, depth);
-
-                blob.heat += (bottom_heat * 0.75 - top_cool * 0.38) * dt;
-                blob.heat += ((self.time * 0.75 + blob.phase).sin()) * dt * 0.035;
-                blob.heat = blob.heat.clamp(0.0, 1.25);
-
-                // Hot wax rises; cool wax falls.
-                let buoyancy = (blob.heat - 0.53) * -18.0;
-                blob.vy += buoyancy * dt;
-                blob.vy += (self.time * 1.2 + blob.phase).sin() * dt * 2.3;
-                blob.vy *= 0.992;
-
-                blob.vx += (self.time * 0.9 + blob.y * 0.05 + blob.phase).sin() * dt * 3.0;
-                blob.vx *= 0.985;
-
-                blob.x += blob.vx * dt;
-                blob.y += blob.vy * dt;
-
-                // Soft shape breathing.
-                let breathe = ((self.time * 1.2 + blob.phase).sin() + 1.0) * 0.5;
-                let heat_stretch = blob.heat.clamp(0.0, 1.0);
-                blob.ry += ((3.0 + heat_stretch * 6.5 + breathe * 1.2) - blob.ry) * dt * 0.7;
-                blob.rx += ((4.0 + (1.0 - heat_stretch) * 4.4 + (1.0 - breathe) * 1.0) - blob.rx) * dt * 0.6;
-
-                // Keep inside glass.
-                let half_w = lamp_half_width(&geom, blob.y).max(3.0);
-                let left = geom.cx - half_w + blob.rx * 0.45;
-                let right = geom.cx + half_w - blob.rx * 0.45;
-
-                if blob.x < left {
-                    blob.x = left;
-                    blob.vx = blob.vx.abs() * 0.55;
-                } else if blob.x > right {
-                    blob.x = right;
-                    blob.vx = -blob.vx.abs() * 0.55;
-                }
-
-                if blob.y < geom.top + blob.ry * 0.65 {
-                    blob.y = geom.top + blob.ry * 0.65;
-                    blob.vy = blob.vy.abs() * 0.52;
-                    blob.heat *= 0.70;
-                } else if blob.y > geom.bottom - blob.ry * 0.65 {
-                    blob.y = geom.bottom - blob.ry * 0.65;
-                    blob.vy = -blob.vy.abs() * 0.42;
-                    blob.heat = (blob.heat + 0.18).min(1.25);
-                }
-
-                blob.split_timer -= dt;
-
-                if blob.split_timer <= 0.0 && blob.rx > 5.0 && can_split {
-                    split_now = true;
-                    blob.split_timer = rng.random_range(6.0..15.0);
-                    blob.rx *= 0.80;
-                    blob.ry *= 0.86;
-                    spark_at = Some((blob.x, blob.y, blob.color));
-                }
-            }
-
-            if let Some((x, y, c)) = spark_at {
-                for _ in 0..4 {
-                    self.spawn_spark(x, y, c);
-                }
-            }
-
-            if split_now {
-                let source = self.blobs[i];
-                self.blobs.push(Blob {
-                    x: source.x + rng.random_range(-2.5..2.5),
-                    y: source.y + rng.random_range(-2.5..2.5),
-                    vx: -source.vx * 0.6 + rng.random_range(-2.0..2.0),
-                    vy: source.vy * 0.4 + rng.random_range(-3.0..3.0),
-                    rx: (source.rx * rng.random_range(0.55..0.75)).max(2.6),
-                    ry: (source.ry * rng.random_range(0.50..0.78)).max(2.8),
-                    heat: source.heat * rng.random_range(0.86..1.05),
-                    phase: rng.random_range(0.0..TAU),
-                    color: source.color,
-                    split_timer: rng.random_range(6.0..14.0),
-                });
+/// Warm wax rises, cool wax sinks, and blobs side by side push apart.
+fn flow(blobs: &mut [Blob], dt: f64, time: f64) {
+    for i in 0..blobs.len() {
+        let mut push = 0.0;
+        for (j, o) in blobs.iter().enumerate() {
+            let b = &blobs[i];
+            if i != j && (o.y - b.y).abs() < 0.12 && (o.x - b.x).abs() < 0.7 {
+                push += if (b.x, i) < (o.x, j) { -1.0 } else { 1.0 };
             }
         }
+        let b = &mut blobs[i];
+        // Big blobs take longer to warm up and cool down.
+        let rate = 0.16 - b.r * 0.17;
+        if b.y > 0.84 {
+            b.heat += rate * dt;
+        } else if b.y < 0.24 {
+            b.heat -= rate * 1.1 * dt;
+        } else {
+            b.heat += (time * 0.23 + b.phase).sin() * 0.012 * dt;
+        }
+        b.heat = b.heat.clamp(0.1, 0.9);
+        b.vy += ((0.5 - b.heat) * 0.27 - b.vy) * (dt * 0.7).min(1.0);
+        b.y = (b.y + b.vy * dt).clamp(0.10, 0.99);
+        b.x += (push * 0.07 + (time * 0.31 + b.phase).sin() * 0.045) * dt;
+        let side = 1.0 - b.r * 0.8;
+        b.x = b.x.clamp(-side, side);
+    }
+}
 
-        // Merge tiny nearby blobs so the lamp does not become noisy forever.
-        let mut i = 0usize;
-        while i < self.blobs.len() {
-            let mut j = i + 1;
-            while j < self.blobs.len() {
-                let dx = self.blobs[i].x - self.blobs[j].x;
-                let dy = self.blobs[i].y - self.blobs[j].y;
-                let dist2 = dx * dx + dy * dy;
-                let merge_r = (self.blobs[i].rx + self.blobs[j].rx) * 0.38;
+fn metal(across: f64, k: f64) -> Rgb {
+    // Brushed metal: a bright band left of the middle, dark edges.
+    let shine = (1.0 - ((across + 0.35) / 0.35).powi(2)).max(0.0);
+    let c = mix((46, 44, 56), (150, 150, 165), 0.55 - 0.45 * across.abs());
+    add(scale(c, k), (255, 255, 255), shine * 0.28)
+}
 
-                if dist2 < merge_r * merge_r && self.blobs.len() > 9 {
-                    let a = self.blobs[i];
-                    let b = self.blobs[j];
-                    let mass_a = (a.rx * a.ry).max(1.0);
-                    let mass_b = (b.rx * b.ry).max(1.0);
-                    let total = mass_a + mass_b;
-
-                    self.blobs[i] = Blob {
-                        x: (a.x * mass_a + b.x * mass_b) / total,
-                        y: (a.y * mass_a + b.y * mass_b) / total,
-                        vx: (a.vx * mass_a + b.vx * mass_b) / total,
-                        vy: (a.vy * mass_a + b.vy * mass_b) / total,
-                        rx: (a.rx.powi(2) + b.rx.powi(2)).sqrt().clamp(3.0, 10.5),
-                        ry: (a.ry.powi(2) + b.ry.powi(2)).sqrt().clamp(3.0, 12.5),
-                        heat: (a.heat * mass_a + b.heat * mass_b) / total,
-                        phase: a.phase,
-                        color: blend(a.color, b.color, 0.5),
-                        split_timer: rng.random_range(7.0..16.0),
-                    };
-
-                    self.blobs.remove(j);
-                } else {
-                    j += 1;
+fn paint_room(w: usize, h: usize, table: f64, lamps: &[Lamp]) -> Layer {
+    let mut room = Layer::new(w, h);
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let (xf, yf) = (x as f64, y as f64);
+            let on_table = yf >= table;
+            let mut c = if on_table {
+                let d = (yf - table) / (h as f64 - table).max(1.0);
+                let grain = 0.5 + 0.5 * (xf * 0.11 + (yf * 1.7).sin() * 2.0).sin();
+                let c = mix((58, 36, 26), (34, 21, 17), d);
+                if yf - table < 1.0 { scale(c, 1.45) } else { scale(c, 0.92 + 0.12 * grain) }
+            } else {
+                // Striped wallpaper.
+                let c = mix((17, 14, 26), (27, 21, 36), yf / table.max(1.0));
+                if (x / 5) % 2 == 0 { scale(c, 1.12) } else { c }
+            };
+            // The light of every lamp on the wall and the table.
+            for l in lamps {
+                let (g0, g1) = l.shape.glass();
+                let (hot, cool, _) = WAX[l.color];
+                let nearest = yf.clamp(g0 + (g1 - g0) * 0.35, g1);
+                let reach = l.shape.height * 0.75;
+                let d = ((xf - l.shape.cx).powi(2) + ((yf - nearest) * if on_table { 1.6 } else { 1.0 }).powi(2)).sqrt();
+                let k = (1.0 - d / reach).max(0.0).powi(2);
+                c = add(c, mix(cool, hot, 0.35), k * if on_table { 0.42 } else { 0.30 });
+            }
+            room.set(x, y, c);
+        }
+    }
+    for l in lamps {
+        let s = &l.shape;
+        let (hot, _, _) = WAX[l.color];
+        let (g0, g1) = s.glass();
+        let foot = s.top + s.height;
+        // A soft shadow where the foot meets the table.
+        for y in -1..=2 {
+            let y = foot.round() as i32 + y;
+            let reach = s.half * 1.25;
+            for x in (s.cx - reach) as i32..=(s.cx + reach) as i32 {
+                if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
+                    let k = 1.0 - ((x as f64 - s.cx) / reach).powi(2);
+                    let i = y as usize * w + x as usize;
+                    room.pix[i] = scale(room.pix[i], 1.0 - 0.6 * k.max(0.0));
                 }
             }
-            i += 1;
         }
-
-        if rng.random_range(0.0..1.0) < 0.25 {
-            self.spawn_bubble(width, height);
-        }
-
-        for bubble in &mut self.bubbles {
-            bubble.phase += dt * 3.0;
-            bubble.y -= bubble.vy * dt;
-            bubble.x += (self.time * 1.7 + bubble.phase).sin() * dt * 2.2;
-            bubble.life -= dt;
-
-            let half_w = lamp_half_width(&geom, bubble.y).max(1.0);
-            bubble.x = bubble.x.clamp(geom.cx - half_w * 0.82, geom.cx + half_w * 0.82);
-
-            if bubble.y < geom.top + 2.0 {
-                bubble.life = 0.0;
-            }
-        }
-
-        self.bubbles.retain(|b| b.life > 0.0);
-
-        let heat_color = heat_color_for_mode();
-        if rng.random_range(0.0..1.0) < 0.18 {
-            self.spawn_spark(
-                geom.cx + rng.random_range(-geom.max_w * 0.25..geom.max_w * 0.25),
-                geom.bottom + rng.random_range(-2.0..2.0),
-                heat_color,
-            );
-        }
-
-        for spark in &mut self.sparks {
-            spark.x += spark.vx * dt;
-            spark.y += spark.vy * dt;
-            spark.vy -= 0.2 * dt;
-            spark.vx *= 0.97;
-            spark.life -= dt;
-        }
-
-        self.sparks.retain(|s| s.life > 0.0);
-    }
-
-    fn render(&self, width: u16, height: u16, _t_abs: f64) -> String {
-        let w = width.max(1) as usize;
-        let h = height.max(1) as usize;
-        let ph = h * 2;
-
-        let geom = lamp_geom(width, height);
-        let mut pix: Pix = vec![vec![(0, 0, 0); w]; ph];
-
-        paint_background(&mut pix, w, ph, self.time);
-        paint_lamp_glow(&mut pix, w, ph, &geom, self.time);
-        paint_lamp_liquid(&mut pix, w, ph, &geom, self.time);
-
-        for blob in &self.blobs {
-            paint_blob(&mut pix, w, ph, &geom, *blob, self.time);
-        }
-
-        for bubble in &self.bubbles {
-            paint_bubble(&mut pix, w, ph, &geom, *bubble);
-        }
-
-        for spark in &self.sparks {
-            paint_spark(&mut pix, w, ph, *spark);
-        }
-
-        paint_glass(&mut pix, w, ph, &geom, self.time);
-        paint_base_and_cap(&mut pix, w, ph, &geom, self.time);
-        paint_table_reflection(&mut pix, w, ph, &geom, self.time);
-        paint_vignette(&mut pix, w, ph);
-
-        rows_to_text(&pix, w, h)
-    }
-}
-
-// ── Geometry ─────────────────────────────────────────────────────────────────
-
-fn lamp_geom(width: u16, height: u16) -> LampGeom {
-    let w = width.max(1) as f64;
-    let ph = height.max(1) as f64 * 2.0;
-
-    let max_w = (w * 0.34).clamp(18.0, 42.0);
-    let neck_w = max_w * 0.36;
-    let top = ph * 0.13;
-    let bottom = ph * 0.78;
-    let base_y = ph * 0.86;
-
-    LampGeom {
-        cx: w * 0.5,
-        top,
-        bottom,
-        max_w,
-        neck_w,
-        base_y,
-    }
-}
-
-fn lamp_half_width(g: &LampGeom, y: f64) -> f64 {
-    let t = ((y - g.top) / (g.bottom - g.top).max(1.0)).clamp(0.0, 1.0);
-
-    // Neck near top/bottom, bulbous middle.
-    let bulb = (std::f64::consts::PI * t).sin().powf(0.55);
-    let taper = g.neck_w * 0.5 + (g.max_w * 0.5 - g.neck_w * 0.5) * bulb;
-    taper.max(2.0)
-}
-
-// ── Painting ─────────────────────────────────────────────────────────────────
-
-fn paint_background(pix: &mut Pix, w: usize, ph: usize, time: f64) {
-    let (top, bottom) = ((12, 10, 28), (44, 30, 62));
-
-    for y in 0..ph {
-        let yf = y as f64 / ph.max(1) as f64;
-        let mut col = blend(top, bottom, yf.powf(0.85));
-
-        let wall_wave = ((time * 0.18 + y as f64 * 0.065).sin() + 1.0) * 0.5;
-        let accent = (150, 65, 210);
-
-        col = blend(col, accent, wall_wave * 0.035);
-
-        for x in 0..w {
-            pix[y][x] = col;
-        }
-    }
-
-    // Subtle wallpaper stripes.
-    for x in (0..w).step_by(9) {
-        for y in 0..ph {
-            pix[y][x] = blend(pix[y][x], (255, 255, 255), 0.012);
-        }
-    }
-}
-
-fn paint_lamp_glow(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
-    let heat = heat_color_for_mode();
-    let pulse = ((time * 0.9).sin() + 1.0) * 0.5;
-
-    paint_soft_ellipse(
-        pix,
-        w,
-        ph,
-        g.cx,
-        g.bottom,
-        g.max_w * 0.70,
-        (g.bottom - g.top) * 0.44,
-        heat,
-        0.060 + pulse * 0.035,
-    );
-
-    paint_soft_ellipse(
-        pix,
-        w,
-        ph,
-        g.cx,
-        g.bottom + 2.0,
-        g.max_w * 0.50,
-        11.0,
-        heat,
-        0.11 + pulse * 0.05,
-    );
-}
-
-fn paint_lamp_liquid(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
-    let liquid = liquid_color_for_mode();
-    let top = g.top as i32;
-    let bottom = g.bottom as i32;
-
-    for y in top..=bottom {
-        let half_w = lamp_half_width(g, y as f64);
-        let left = (g.cx - half_w).floor() as i32;
-        let right = (g.cx + half_w).ceil() as i32;
-
-        for x in left..=right {
-            if !in_bounds(w, ph, x, y) {
-                continue;
-            }
-
-            let nx = ((x as f64 - g.cx) / half_w.max(1.0)).abs();
-            if nx > 1.0 {
-                continue;
-            }
-
-            let yf = ((y as f64 - g.top) / (g.bottom - g.top).max(1.0)).clamp(0.0, 1.0);
-            let inner = (1.0 - nx.powf(2.5)).clamp(0.0, 1.0);
-            let swirl = ((time * 0.5 + x as f64 * 0.05 + y as f64 * 0.025).sin() + 1.0) * 0.5;
-
-            let mut col = blend(liquid, (255, 255, 255), inner * 0.055);
-            col = blend(col, heat_color_for_mode(), yf.powf(2.0) * 0.14);
-            col = blend(col, (255, 255, 255), swirl * 0.020);
-
-            pix[y as usize][x as usize] = blend(pix[y as usize][x as usize], col, 0.56);
-        }
-    }
-}
-
-fn paint_blob(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, blob: Blob, time: f64) {
-    let wobble_x = 1.0 + ((time * 1.1 + blob.phase).sin()) * 0.12;
-    let wobble_y = 1.0 + ((time * 1.3 + blob.phase + 1.7).sin()) * 0.16;
-
-    let rx = blob.rx * wobble_x;
-    let ry = blob.ry * wobble_y;
-
-    let hot = heat_color_for_blob(blob.color);
-    let col = blend(blob.color, hot, blob.heat.clamp(0.0, 1.0) * 0.38);
-
-    paint_soft_ellipse(pix, w, ph, blob.x, blob.y, rx + 4.0, ry + 4.0, col, 0.10);
-    paint_ellipse(pix, w, ph, blob.x, blob.y, rx, ry, col, 0.88);
-
-    // Hot core / specular center.
-    let pulse = ((time * 2.0 + blob.phase).sin() + 1.0) * 0.5;
-    paint_soft_ellipse(
-        pix,
-        w,
-        ph,
-        blob.x - rx * 0.22,
-        blob.y - ry * 0.22,
-        rx * 0.36,
-        ry * 0.30,
-        (255, 235, 170),
-        0.12 + pulse * 0.08,
-    );
-
-    // Keep edges inside glass visually by darkening outside the lamp.
-    let half_w = lamp_half_width(g, blob.y);
-    if (blob.x - g.cx).abs() > half_w {
-        paint_soft_ellipse(pix, w, ph, blob.x, blob.y, rx, ry, (0, 0, 0), 0.4);
-    }
-}
-
-fn paint_bubble(pix: &mut Pix, w: usize, ph: usize, _g: &LampGeom, b: Bubble) {
-    let fade = (b.life / b.max_life).clamp(0.0, 1.0);
-    let pulse = ((b.phase + b.life * 5.0).sin() + 1.0) * 0.5;
-
-    paint_soft_circle(pix, w, ph, b.x, b.y, b.r + 1.0, (220, 240, 255), fade * 0.05);
-    paint_ring(pix, w, ph, b.x, b.y, b.r * (0.8 + pulse * 0.18), (210, 235, 255), fade * 0.34);
-}
-
-fn paint_spark(pix: &mut Pix, w: usize, ph: usize, s: Spark) {
-    let fade = (s.life / s.max_life).clamp(0.0, 1.0);
-
-    paint_soft_circle(pix, w, ph, s.x, s.y, 1.2, s.color, fade * 0.52);
-    paint_soft_circle(pix, w, ph, s.x, s.y, 4.0, s.color, fade * 0.055);
-}
-
-fn paint_glass(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
-    let top = g.top as i32;
-    let bottom = g.bottom as i32;
-
-    for y in top..=bottom {
-        let half_w = lamp_half_width(g, y as f64);
-        let left = (g.cx - half_w).round() as i32;
-        let right = (g.cx + half_w).round() as i32;
-
-        let edge_col = (195, 215, 230);
-        set_blend(pix, w, ph, left, y, edge_col, 0.38);
-        set_blend(pix, w, ph, right, y, edge_col, 0.38);
-
-        if y % 3 == 0 {
-            set_blend(pix, w, ph, left + 1, y, (255, 255, 255), 0.10);
-            set_blend(pix, w, ph, right - 1, y, (255, 255, 255), 0.08);
-        }
-    }
-
-    // Vertical glass highlights.
-    for y in top + 3..bottom - 3 {
-        let half_w = lamp_half_width(g, y as f64);
-        let shimmer = ((time * 0.7 + y as f64 * 0.05).sin() + 1.0) * 0.5;
-        let x1 = (g.cx - half_w * 0.55 + shimmer * 1.5).round() as i32;
-        let x2 = (g.cx + half_w * 0.42).round() as i32;
-
-        set_blend(pix, w, ph, x1, y, (255, 255, 255), 0.18);
-        if y % 2 == 0 {
-            set_blend(pix, w, ph, x2, y, (255, 255, 255), 0.07);
-        }
-    }
-}
-
-fn paint_base_and_cap(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
-    let metal = (72, 62, 86);
-
-    let heat = heat_color_for_mode();
-    let pulse = ((time * 1.4).sin() + 1.0) * 0.5;
-
-    // Cap.
-    paint_rect(
-        pix,
-        w,
-        ph,
-        g.cx - g.neck_w * 0.62,
-        g.top - 7.0,
-        g.neck_w * 1.24,
-        8.0,
-        metal,
-        0.84,
-    );
-
-    paint_rect(
-        pix,
-        w,
-        ph,
-        g.cx - g.neck_w * 0.78,
-        g.top - 9.0,
-        g.neck_w * 1.56,
-        3.0,
-        brighten(metal, 28),
-        0.78,
-    );
-
-    // Base cone.
-    let base_top = g.bottom - 2.0;
-    let base_bottom = g.base_y;
-    for y in base_top as i32..=base_bottom as i32 {
-        let t = ((y as f64 - base_top) / (base_bottom - base_top).max(1.0)).clamp(0.0, 1.0);
-        let half = g.neck_w * 0.65 + g.max_w * 0.34 * t;
-        paint_rect(
-            pix,
-            w,
-            ph,
-            g.cx - half,
-            y as f64,
-            half * 2.0,
-            1.0,
-            blend(metal, (20, 18, 22), t * 0.25),
-            0.88,
-        );
-    }
-
-    // Heating coil.
-    let coil_y = g.bottom + 1.5;
-    for i in 0..18 {
-        let x = g.cx - g.max_w * 0.28 + i as f64 * g.max_w * 0.56 / 17.0;
-        let y = coil_y + (i as f64 * 1.4 + time * 4.0).sin() * 1.2;
-        paint_soft_circle(pix, w, ph, x, y, 1.3, heat, 0.52 + pulse * 0.20);
-        paint_soft_circle(pix, w, ph, x, y, 4.0, heat, 0.05);
-    }
-}
-
-fn paint_table_reflection(pix: &mut Pix, w: usize, ph: usize, g: &LampGeom, time: f64) {
-    let table_y = (g.base_y + 5.0).min(ph as f64 - 2.0);
-    let col = heat_color_for_mode();
-
-    paint_rect(pix, w, ph, 0.0, table_y, w as f64, ph as f64 - table_y, (18, 15, 20), 0.52);
-
-    let shimmer = ((time * 1.1).sin() + 1.0) * 0.5;
-    paint_soft_ellipse(
-        pix,
-        w,
-        ph,
-        g.cx,
-        table_y + 2.0,
-        g.max_w * (0.80 + shimmer * 0.12),
-        4.0,
-        col,
-        0.11,
-    );
-}
-
-fn paint_vignette(pix: &mut Pix, w: usize, ph: usize) {
-    for y in 0..ph {
-        for x in 0..w {
-            let nx = (x as f64 / w.max(1) as f64 - 0.5).abs() * 2.0;
-            let ny = (y as f64 / ph.max(1) as f64 - 0.5).abs() * 2.0;
-            let d = ((nx * nx + ny * ny) * 0.5).clamp(0.0, 1.0);
-            pix[y][x] = darken(pix[y][x], d.powf(2.25) * 0.34);
-        }
-    }
-}
-
-// ── Color palettes ───────────────────────────────────────────────────────────
-
-fn wax_palette() -> &'static [Rgb] {
-    &[
-            (255, 70, 135),
-            (245, 110, 235),
-            (255, 155, 65),
-            (115, 210, 255),
-        ]
-}
-
-fn liquid_color_for_mode() -> Rgb {
-    (38, 20, 55)
-}
-
-fn heat_color_for_mode() -> Rgb {
-    (255, 90, 185)
-}
-
-fn heat_color_for_blob(blob: Rgb) -> Rgb {
-    blend(blob, (255, 230, 140), 0.45)
-}
-
-// ── Primitive drawing ─────────────────────────────────────────────────────────
-
-fn paint_rect(pix: &mut Pix, w: usize, ph: usize, x: f64, y: f64, rw: f64, rh: f64, col: Rgb, power: f64) {
-    let min_x = x.floor() as i32;
-    let max_x = (x + rw).ceil() as i32;
-    let min_y = y.floor() as i32;
-    let max_y = (y + rh).ceil() as i32;
-
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            if in_bounds(w, ph, px, py) {
-                pix[py as usize][px as usize] =
-                    blend(pix[py as usize][px as usize], col, power);
+        for y in s.top.round() as i32..=foot.round() as i32 {
+            let yf = (y as f64).clamp(s.top, foot);
+            let Some((half, true)) = s.outline(yf) else { continue };
+            let k = if yf < g0 { 0.85 } else { 1.0 - 0.35 * (yf - g1) / (foot - g1) };
+            for x in (s.cx - half).round() as i32..=(s.cx + half).round() as i32 {
+                let mut c = metal((x as f64 - s.cx) / half.max(1.0), k);
+                // Light spilling out of the glass, and a bright rim on the foot.
+                let near = if yf < g0 { g0 - yf } else { yf - g1 };
+                c = add(c, hot, 0.35 * (1.0 - near / (s.height * 0.09)).max(0.0));
+                if y == foot.round() as i32 - 1 {
+                    c = add(c, (255, 255, 255), 0.12);
+                }
+                room.set(x, y, c);
             }
         }
     }
+    room
 }
 
-fn paint_ellipse(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, rx: f64, ry: f64, col: Rgb, power: f64) {
-    let min_x = (cx - rx - 1.0).floor() as i32;
-    let max_x = (cx + rx + 1.0).ceil() as i32;
-    let min_y = (cy - ry - 1.0).floor() as i32;
-    let max_y = (cy + ry + 1.0).ceil() as i32;
+fn paint_wax(c: &mut Canvas, lamp: &Lamp, time: f64) {
+    let s = &lamp.shape;
+    let (hot, cool, liquid) = WAX[lamp.color];
+    let (g0, g1) = s.glass();
+    // Blobs in pixels: middle, squared reach, stretched a little as they move.
+    let blobs: Vec<(f64, f64, f64, f64)> = lamp
+        .blobs
+        .iter()
+        .map(|b| {
+            let breathe = 1.0 + 0.07 * (time * 0.9 + b.phase).sin();
+            let tall = 1.0 + (b.vy.abs() * 4.5).min(0.45);
+            let r = s.half * b.r * breathe;
+            (s.cx + b.x * s.glass_half(b.y), g0 + (g1 - g0) * b.y, r / tall.sqrt() * 2.0, r * tall.sqrt() * 2.0)
+        })
+        .collect();
 
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            if !in_bounds(w, ph, px, py) {
-                continue;
+    for y in g0.ceil() as i32..=g1.floor() as i32 {
+        let yf = y as f64;
+        let t = (yf - g0) / (g1 - g0).max(1.0);
+        let half = s.glass_half(t);
+        for x in (s.cx - half).round() as i32..=(s.cx + half).round() as i32 {
+            let xf = x as f64;
+            let across = (xf - s.cx) / half.max(1.0);
+
+            // A pool of wax always lies on the bulb.
+            let pool = 0.955 + 0.012 * (xf * 0.35 + time * 0.8).sin();
+            let mut field = ((t - pool) * 9.0 + EDGE).clamp(0.0, 1.0);
+            let (mut gx, mut gy) = (0.0, field * 0.3);
+            for &(bx, by, rx, ry) in &blobs {
+                let (dx, dy) = ((xf - bx) / rx, (yf - by) / ry);
+                let q = 1.0 - dx * dx - dy * dy;
+                if q > 0.0 {
+                    field += q * q * q;
+                    gx -= q * q * dx;
+                    gy -= q * q * dy;
+                }
             }
 
-            let dx = (px as f64 - cx) / rx.max(1.0);
-            let dy = (py as f64 - cy) / ry.max(1.0);
-            let d = dx * dx + dy * dy;
-
-            if d <= 1.0 {
-                let shade = 1.0 - d.sqrt();
-                let lit = blend(col, (255, 255, 220), shade * 0.22);
-                pix[py as usize][px as usize] =
-                    blend(pix[py as usize][px as usize], lit, power);
+            let lamp_light = 0.55 + 0.75 * t * t;
+            let depth = 1.0 - 0.45 * across.abs().powi(3);
+            let mut col = scale(mix(liquid, mix(liquid, hot, 0.38), t.powi(3)), depth * (0.8 + 0.5 * t));
+            // Wax tints the liquid around it.
+            col = mix(col, cool, 0.22 * (field / EDGE).min(1.0).powi(2));
+            if field >= EDGE {
+                // Shade it as a round lump, lit from the bulb below.
+                let out = (2.0 * (1.0 - field.min(1.0).cbrt()).max(0.0).sqrt()).min(1.0);
+                let g = (gx * gx + gy * gy).sqrt().max(1e-9);
+                let (nx, ny) = (-gx / g * out, -gy / g * out);
+                let wax = mix(cool, hot, 0.15 + 0.75 * t);
+                col = scale(wax, (lamp_light * (0.95 + 0.30 * ny) + 0.22).clamp(0.72, 1.25));
+                let shine = (1.0 - ((nx + 0.45).powi(2) + (ny + 0.45).powi(2)) * 6.0).max(0.0);
+                col = add(col, (255, 255, 255), 0.35 * shine);
             }
+            // The glass itself.
+            let edge = across.abs();
+            if xf <= (s.cx - half).round() || xf >= (s.cx + half).round() {
+                col = mix(col, (215, 220, 235), 0.38);
+            } else if edge > 0.8 {
+                col = scale(col, 0.86);
+            }
+            if (across + 0.62).abs() < 0.8 / half.max(1.0) && t > 0.06 && t < 0.72 {
+                col = add(col, (255, 255, 255), 0.20);
+            }
+            c.set(x, y, col);
         }
     }
 }
 
-fn paint_soft_ellipse(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, rx: f64, ry: f64, col: Rgb, power: f64) {
-    let min_x = (cx - rx - 1.0).floor() as i32;
-    let max_x = (cx + rx + 1.0).ceil() as i32;
-    let min_y = (cy - ry - 1.0).floor() as i32;
-    let max_y = (cy + ry + 1.0).ceil() as i32;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            if !in_bounds(w, ph, px, py) {
-                continue;
-            }
-
-            let dx = (px as f64 - cx) / rx.max(1.0);
-            let dy = (py as f64 - cy) / ry.max(1.0);
-            let d = (dx * dx + dy * dy).sqrt();
-
-            if d <= 1.0 {
-                let a = (1.0 - d).powf(1.5) * power;
-                pix[py as usize][px as usize] =
-                    blend(pix[py as usize][px as usize], col, a);
+    #[test]
+    fn wax_keeps_going_round() {
+        let mut l = LavaLamps::new();
+        l.update(0.0, 145, 80, 1, 0, 5);
+        // Every blob has to visit both ends of the lamp, again and again.
+        let mut trips = vec![(false, 0); 5];
+        for _ in 0..50 * 600 {
+            l.update(0.02, 145, 80, 1, 0, 5);
+            for (b, t) in l.lamps[0].blobs.iter().zip(&mut trips) {
+                if (b.y < 0.3) != t.0 && !(0.3..0.7).contains(&b.y) {
+                    *t = (b.y < 0.3, t.1 + 1);
+                }
             }
         }
+        println!("{trips:?}");
+        assert!(trips.iter().all(|t| t.1 >= 6), "{trips:?}");
     }
 }
-
-fn paint_soft_circle(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col: Rgb, power: f64) {
-    paint_soft_ellipse(pix, w, ph, cx, cy, r, r, col, power);
-}
-
-fn paint_ring(pix: &mut Pix, w: usize, ph: usize, cx: f64, cy: f64, r: f64, col: Rgb, power: f64) {
-    let min_x = (cx - r - 1.0).floor() as i32;
-    let max_x = (cx + r + 1.0).ceil() as i32;
-    let min_y = (cy - r - 1.0).floor() as i32;
-    let max_y = (cy + r + 1.0).ceil() as i32;
-
-    for py in min_y..=max_y {
-        for px in min_x..=max_x {
-            if !in_bounds(w, ph, px, py) {
-                continue;
-            }
-
-            let dx = px as f64 - cx;
-            let dy = py as f64 - cy;
-            let d = (dx * dx + dy * dy).sqrt();
-            let edge = (d - r).abs();
-
-            if edge <= 0.75 {
-                let a = (1.0 - edge / 0.75).clamp(0.0, 1.0) * power;
-                pix[py as usize][px as usize] =
-                    blend(pix[py as usize][px as usize], col, a);
-            }
-        }
-    }
-}
-
-fn brighten(c: Rgb, n: i32) -> Rgb {
-    let b = |v: u8| (v as i32 + n).clamp(0, 255) as u8;
-    (b(c.0), b(c.1), b(c.2))
-}
-
-fn darken(c: Rgb, f: f64) -> Rgb {
-    let s = (1.0 - f).clamp(0.0, 1.0);
-    (
-        (c.0 as f64 * s) as u8,
-        (c.1 as f64 * s) as u8,
-        (c.2 as f64 * s) as u8,
-    )
-}
-
