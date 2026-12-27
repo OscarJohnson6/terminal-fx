@@ -39,6 +39,7 @@ pub fn find_mode(id: &str) -> Option<&'static ModeEntry> {
         "train" => "train_journey",
         "fireplace" | "fireside" => "fire",
         "reef" => "coral_reef",
+        "village" => "castle_village",
         other => other,
     };
     MODES.iter().find(|e| e.id == key)
@@ -69,6 +70,7 @@ modes! {
     biome_colony::BiomeColonyMode             => "biome",              "Biome Colony",       50, pixels, "Alien terrarium ecosystem";
     bounce::BounceMode                        => "bounce",             "Bounce",             60, pixels, "Kinetic physics simulation";
     castle_siege::CastleSiegeMode             => "castle",             "Castle Siege",       50, pixels, "Two towers build, break and rebuild under fire";
+    castle_village::CastleVillageMode         => "castle_village",     "Castle Village",     50, pixels, "A day in a walled town under its castle";
     crystal_vine::CrystalVineMode             => "crystal_vine",       "Crystal Vine",       50, pixels, "Shimmering vine and crystals";
     faction_wars::FactionWarsMode             => "faction_wars",       "Faction Wars",       50, pixels, "Tribes rise through the ages to rule the map";
     landscape::LandscapeMode                  => "landscape",          "Landscape",          60, pixels, "A river valley, its mountain and its animals";

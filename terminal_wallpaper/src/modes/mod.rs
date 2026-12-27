@@ -11,6 +11,7 @@ pub mod warp;
 pub mod rain;
 pub mod metaballs;
 pub mod castle_siege;
+pub mod castle_village;
 pub mod aurora_city;
 pub mod biome_colony;
 pub mod sky_harbor;

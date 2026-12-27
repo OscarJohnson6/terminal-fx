@@ -25,7 +25,7 @@ use crossterm::{
 };
 
 use terminal_fx::ansi::RESET;
-use terminal_fx::color::ColorMode;
+use terminal_fx::mode_registry::ModeEntry;
 
 // ── Style ────────────────────────────────────────────────────────────────────
 
@@ -374,7 +374,7 @@ fn draw_frame_diff(
 
 // ── Core selector ─────────────────────────────────────────────────────────────
 
-fn arrow_select(title: &str, items: &[(&str, &str)]) -> io::Result<Option<usize>> {
+fn arrow_select(title: &str, items: &[(&str, &str)], start_at: usize) -> io::Result<Option<usize>> {
     if items.is_empty() {
         return Ok(None);
     }
@@ -393,7 +393,7 @@ fn arrow_select(title: &str, items: &[(&str, &str)]) -> io::Result<Option<usize>
     )?;
     stdout.flush()?;
 
-    let mut sel = 0usize;
+    let mut sel = start_at.min(items.len() - 1);
     let mut style = MenuStyle::Clean;
     let mut previous_lines: Vec<String> = Vec::new();
 
@@ -445,42 +445,8 @@ fn arrow_select(title: &str, items: &[(&str, &str)]) -> io::Result<Option<usize>
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-pub fn ask_mode(entries: &[(&str, &str, &str)]) -> Option<String> {
-    let items: Vec<(&str, &str)> = entries.iter().map(|(_, n, d)| (*n, *d)).collect();
-    let idx = arrow_select("Select wallpaper mode", &items).ok()??;
-    Some(entries[idx].0.to_string())
-}
-
-pub fn ask_color_vibe() -> ColorMode {
-    let items: &[(&str, &str)] = &[
-        ("No tint", "The mode's own colours (recommended)"),
-        ("Rainbow", "Shifting hues"),
-        ("Ocean", "Cool blue-green"),
-        ("Sunset", "Warm orange-red"),
-        ("Matrix", "Phosphor green"),
-    ];
-
-    match arrow_select("Select color vibe", items).ok().flatten().unwrap_or(0) {
-        1 => ColorMode::Rainbow,
-        2 => ColorMode::Ocean,
-        3 => ColorMode::Sunset,
-        4 => ColorMode::Matrix,
-        _ => ColorMode::Natural,
-    }
-}
-
-pub fn ask_speed() -> f64 {
-    let items: &[(&str, &str)] = &[
-        ("Normal", "1.0x — standard"),
-        ("Slow", "0.5x — chill"),
-        ("Fast", "2.0x — double time"),
-        ("Ludicrous", "4.0x — plaid"),
-    ];
-
-    match arrow_select("Select speed", items).ok().flatten().unwrap_or(0) {
-        1 => 0.5,
-        2 => 2.0,
-        3 => 4.0,
-        _ => 1.0,
-    }
+/// Let the user pick a mode, starting on number `start_at`. None to quit.
+pub fn ask_mode(modes: &[ModeEntry], start_at: usize) -> Option<usize> {
+    let items: Vec<(&str, &str)> = modes.iter().map(|m| (m.name, m.desc)).collect();
+    arrow_select("Select wallpaper mode", &items, start_at).ok()?
 }

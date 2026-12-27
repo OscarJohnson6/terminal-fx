@@ -6,6 +6,7 @@
 //  Responsibilities of this module:
 //   - Parse CLI arguments (--mode, --theme, --speed, --fps, --list)
 //   - Drive the interactive menu loop
+//   - Open the settings pop-up (settings.rs) over a mode
 //   - Run the per-frame render loop with input handling
 //   - Manage terminal state (raw mode, alternate screen, cursor)
 //   - Composite the help overlay on top of the active mode
@@ -24,6 +25,7 @@
 // ===================================================================
 
 mod menu;
+mod settings;
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};
@@ -39,9 +41,10 @@ use crossterm::{
 };
 
 use terminal_fx::ansi;
-use terminal_fx::color::{self, ColorMode, ColorProvider, Grade};
-use terminal_fx::mode_base::Mode;
-use terminal_fx::mode_registry::{find_mode, ModeEntry, MODES};
+use terminal_fx::color::{self, ColorMode, Grade};
+use terminal_fx::mode_registry::{find_mode, MODES};
+
+use settings::{Pressed, Settings};
 
 // ── CLI configuration ──────────────────────────────────────────────
 
@@ -55,16 +58,6 @@ struct LaunchConfig {
     speed: Option<f64>,
     fps: Option<u32>,
     list_modes: bool,
-}
-
-/// Live state shared between the menu, the frame loop, and runtime
-/// hotkeys. `Copy` so we can rebuild a mode after a state change
-/// without worrying about ownership.
-#[derive(Clone, Copy)]
-struct RuntimeState {
-    speed: f64,
-    theme: ColorMode,
-    fps: u32,
 }
 
 fn parse_args() -> LaunchConfig {
@@ -124,27 +117,6 @@ fn parse_speed(value: &str) -> Option<f64> {
         "fast" => Some(2.0),
         "ludicrous" => Some(4.0),
         _ => value.parse::<f64>().ok().filter(|v| *v > 0.0),
-    }
-}
-
-fn theme_name(theme: ColorMode) -> &'static str {
-    match theme {
-        ColorMode::Natural => "No tint",
-        ColorMode::Rainbow => "Rainbow",
-        ColorMode::Ocean => "Ocean",
-        ColorMode::Sunset => "Sunset",
-        ColorMode::Matrix => "Matrix",
-    }
-}
-
-/// Cycle to the next theme — used by the live `T` hotkey.
-fn next_theme(theme: ColorMode) -> ColorMode {
-    match theme {
-        ColorMode::Natural => ColorMode::Rainbow,
-        ColorMode::Rainbow => ColorMode::Ocean,
-        ColorMode::Ocean => ColorMode::Sunset,
-        ColorMode::Sunset => ColorMode::Matrix,
-        ColorMode::Matrix => ColorMode::Natural,
     }
 }
 
@@ -226,40 +198,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         };
 
-        let state = RuntimeState {
-            theme: args.theme.unwrap_or(ColorMode::Natural),
-            speed: args.speed.unwrap_or(1.0),
-            fps: args.fps.unwrap_or(entry.fps).clamp(1, 240),
-        };
-
+        let settings = Settings::new(entry, args.speed.unwrap_or(1.0), args.theme.unwrap_or(ColorMode::Natural));
         enter_animation_screen(&mut stdout)?;
-        let _quit = run_mode_live(entry, state)?;
+        run_mode_live(settings, args.fps, false)?;
         restore_menu_screen(&mut stdout)?;
         return Ok(());
     }
 
-    // Interactive path: menu → settings → animation → repeat.
+    // Interactive path: menu → mode with its settings open → repeat.
+    let mut picked = 0;
     loop {
         restore_menu_screen(&mut stdout)?;
 
-        let entries: Vec<_> = MODES.iter().map(|e| (e.id, e.name, e.desc)).collect();
-        let mode_name = match menu::ask_mode(&entries) {
-            Some(m) => m,
+        picked = match menu::ask_mode(MODES, picked) {
+            Some(i) => i,
             None => break,
         };
 
-        let Some(entry) = find_mode(&mode_name) else {
-            continue; // shouldn't happen, but degrade gracefully
-        };
-
-        let state = RuntimeState {
-            theme: menu::ask_color_vibe(),
-            speed: menu::ask_speed(),
-            fps: args.fps.unwrap_or(entry.fps).clamp(1, 240),
-        };
-
+        let settings = Settings::new(&MODES[picked], args.speed.unwrap_or(1.0), args.theme.unwrap_or(ColorMode::Natural));
         enter_animation_screen(&mut stdout)?;
-        let quit_entirely = run_mode_live(entry, state)?;
+        let quit_entirely = run_mode_live(settings, args.fps, true)?;
         if quit_entirely {
             break;
         }
@@ -267,15 +225,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     restore_menu_screen(&mut stdout)?;
     Ok(())
-}
-
-/// Construct a fresh boxed mode for the given entry and state.
-/// Called both at first launch and whenever a hotkey rebuilds the
-/// mode (so it picks up changed speed / theme).
-fn build_runtime_mode(entry: &'static ModeEntry, state: RuntimeState) -> Box<dyn Mode> {
-    // Modes draw in their own colours; the theme is graded onto the
-    // finished frame in the frame loop.
-    (entry.build)(state.speed, ColorProvider::natural(state.speed))
 }
 
 // ── The frame loop ─────────────────────────────────────────────────
@@ -302,6 +251,7 @@ fn build_runtime_mode(entry: &'static ModeEntry, state: RuntimeState) -> Box<dyn
 // HOTKEYS
 //   Q / Ctrl+C   quit the application
 //   Esc / M      return to the menu
+//   S            open or close the settings pop-up
 //   H / ?        toggle the pinned help overlay
 //
 //   When help is pinned, additional live controls unlock:
@@ -310,7 +260,12 @@ fn build_runtime_mode(entry: &'static ModeEntry, state: RuntimeState) -> Box<dyn
 //   Gating these behind the pinned help prevents accidental presses
 //   from changing settings when the user is just glancing at the
 //   startup hint.
-fn run_mode_live(entry: &'static ModeEntry, mut state: RuntimeState) -> io::Result<bool> {
+
+/// Run a mode until the user leaves it. `just_picked` opens the settings
+/// first. True means quit the program, false means back to the menu.
+fn run_mode_live(mut settings: Settings, fps: Option<u32>, just_picked: bool) -> io::Result<bool> {
+    let entry = settings.entry;
+    let fps = fps.unwrap_or(entry.fps).clamp(1, 240);
     // Lock stdout for the lifetime of this function so other threads
     // cannot interleave writes between our frame and our flush.
     let stdout = io::stdout();
@@ -321,13 +276,18 @@ fn run_mode_live(entry: &'static ModeEntry, mut state: RuntimeState) -> io::Resu
     // around 1 MB worst case; 2 MB gives headroom).
     let mut frame_buf = String::with_capacity(2 * 1024 * 1024);
 
-    let mut mode = build_runtime_mode(entry, state);
+    let mut mode = settings.build();
     let mut last_frame = Instant::now();
     let start_time = Instant::now();
 
     // Help overlay state. The startup hint shows for ~1.3s on entry,
     // then disappears unless the user pins it with H/?.
     let mut help_pinned = false;
+
+    // The settings pop-up, and whether it is still the first one, where
+    // Esc goes back to the menu.
+    let mut settings_open = just_picked;
+    let mut starting = just_picked;
     let mut startup_help_until = start_time + Duration::from_millis(1300);
 
     // Cache the rendered overlay string. The animation frame underneath
@@ -336,17 +296,41 @@ fn run_mode_live(entry: &'static ModeEntry, mut state: RuntimeState) -> io::Resu
     // lazily and reuse the string across frames.
     let mut cached_overlay = String::new();
     let mut overlay_dirty = true;
+    let mut last_size = (0, 0);
 
     loop {
         // ── Input handling ───────────────────────────────────────
-        // Non-blocking poll: wait at most 1 ms before falling through
-        // to render. This keeps frame pacing tight even when the user
-        // isn't pressing anything.
-        if event::poll(Duration::from_millis(1))? {
+        // Take every key that is waiting, so holding one down never lags.
+        while event::poll(Duration::ZERO)? {
             if let Event::Key(key) = event::read()? {
-                if key.kind == KeyEventKind::Press {
+                if key.kind != KeyEventKind::Release {
+                    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                    if settings_open && !ctrl {
+                        let speed = settings.speed;
+                        let pressed = settings.key(key.code, &mut mode);
+                        if settings.speed != speed {
+                            last_frame = Instant::now();
+                        }
+                        match pressed {
+                            Pressed::Ignored => {}
+                            Pressed::Used => {
+                                overlay_dirty = true;
+                                continue;
+                            }
+                            Pressed::Back if starting => return Ok(false),
+                            Pressed::Back | Pressed::Close => {
+                                if starting {
+                                    startup_help_until = Instant::now() + Duration::from_millis(1300);
+                                }
+                                (settings_open, starting) = (false, false);
+                                overlay_dirty = true;
+                                continue;
+                            }
+                        }
+                    }
+
                     // Quit shortcuts.
-                    if (key.modifiers == KeyModifiers::CONTROL
+                    if (ctrl
                         && key.code == KeyCode::Char('c'))
                         || key.code == KeyCode::Char('q')
                     {
@@ -356,6 +340,11 @@ fn run_mode_live(entry: &'static ModeEntry, mut state: RuntimeState) -> io::Resu
                     // Return-to-menu shortcuts.
                     if key.code == KeyCode::Esc || key.code == KeyCode::Char('m') {
                         return Ok(false);
+                    }
+
+                    if key.code == KeyCode::Char('s') && !settings_open {
+                        settings_open = true;
+                        overlay_dirty = true;
                     }
 
                     // Toggle pinned help.
@@ -368,20 +357,20 @@ fn run_mode_live(entry: &'static ModeEntry, mut state: RuntimeState) -> io::Resu
                     if help_pinned {
                         match key.code {
                             KeyCode::Char('+') | KeyCode::Char('=') => {
-                                state.speed = (state.speed * 1.15).clamp(0.10, 8.0);
-                                mode = build_runtime_mode(entry, state);
+                                settings.speed = (settings.speed * 1.15).clamp(0.10, 8.0);
+                                mode = settings.build();
                                 last_frame = Instant::now();
                                 overlay_dirty = true;
                             }
                             KeyCode::Char('-') | KeyCode::Char('_') => {
-                                state.speed = (state.speed / 1.15).clamp(0.10, 8.0);
-                                mode = build_runtime_mode(entry, state);
+                                settings.speed = (settings.speed / 1.15).clamp(0.10, 8.0);
+                                mode = settings.build();
                                 last_frame = Instant::now();
                                 overlay_dirty = true;
                             }
                             KeyCode::Char('t') | KeyCode::Char('T') => {
                                 // Grading only: no need to restart the mode.
-                                state.theme = next_theme(state.theme);
+                                settings.next_theme(1);
                                 overlay_dirty = true;
                             }
                             _ => {}
@@ -393,27 +382,38 @@ fn run_mode_live(entry: &'static ModeEntry, mut state: RuntimeState) -> io::Resu
 
         // ── Simulation tick + render ─────────────────────────────
         let frame_start = Instant::now();
-        let dt = frame_start.duration_since(last_frame).as_secs_f64();
+        // Capped, so waking the computer does not jump hours ahead.
+        let dt = frame_start.duration_since(last_frame).as_secs_f64().min(0.1);
         last_frame = frame_start;
         let t_abs = frame_start.duration_since(start_time).as_secs_f64();
 
         let (width, height) = crossterm::terminal::size()?;
         mode.update(dt, width, height, t_abs);
         let frame = mode.render(width, height, t_abs);
-        let mut grade = Grade::new(state.theme, color::DEFAULT_STRENGTH);
+        let mut grade = Grade::new(settings.theme, color::DEFAULT_STRENGTH);
         grade.time = t_abs;
         let frame = if grade.is_off() { frame } else { grade.apply_ansi(&frame) };
 
         let show_startup_hint = Instant::now() < startup_help_until;
-        let show_overlay = help_pinned || show_startup_hint;
+        let show_overlay = settings_open || help_pinned || show_startup_hint;
+        // The pop-up sits in the middle, so a new window size moves it.
+        if (width, height) != last_size {
+            last_size = (width, height);
+            overlay_dirty = true;
+        }
 
-        if overlay_dirty || show_startup_hint {
+        if settings_open {
+            if overlay_dirty {
+                cached_overlay = settings.draw(mode.as_ref(), width as usize, height as usize, starting);
+                overlay_dirty = false;
+            }
+        } else if overlay_dirty || show_startup_hint {
             cached_overlay = help_overlay(
                 entry.name,
                 entry.id,
-                state.speed,
-                theme_name(state.theme),
-                state.fps,
+                settings.speed,
+                settings.theme_name(),
+                fps,
                 help_pinned,
             );
             overlay_dirty = false;
@@ -439,7 +439,7 @@ fn run_mode_live(entry: &'static ModeEntry, mut state: RuntimeState) -> io::Resu
 
         // ── Frame pacing ─────────────────────────────────────────
         let elapsed = frame_start.elapsed();
-        let target = ansi::frame_duration_for_fps(state.fps);
+        let target = ansi::frame_duration_for_fps(fps);
         if elapsed < target {
             std::thread::sleep(target - elapsed);
         }
@@ -476,12 +476,12 @@ fn help_overlay(
     format!(
         concat!(
             "\x1b[2;3H\x1b[48;2;8;10;18m\x1b[38;2;225;235;245m┌ TerminalFX ─────────────────────────┐",
-            "\x1b[3;3H│ Status: \x1b[38;2;120;190;255m{:<27}\x1b[38;2;225;235;245m│",
-            "\x1b[4;3H│ Mode:   \x1b[38;2;120;190;255m{:<27}\x1b[38;2;225;235;245m│",
-            "\x1b[5;3H│ ID:     \x1b[38;2;165;175;190m{:<27}\x1b[38;2;225;235;245m│",
-            "\x1b[6;3H│ Theme:  \x1b[38;2;255;190;120m{:<11}\x1b[38;2;225;235;245m Speed: {:>4.2}x │",
-            "\x1b[7;3H│ FPS:    \x1b[38;2;165;175;190m{:<4}\x1b[38;2;225;235;245m  {:<22} │",
-            "\x1b[8;3H│ H/? toggle help   M menu   Q quit  │",
+            "\x1b[3;3H│ Status: \x1b[38;2;120;190;255m{:<28}\x1b[38;2;225;235;245m│",
+            "\x1b[4;3H│ Mode:   \x1b[38;2;120;190;255m{:<28}\x1b[38;2;225;235;245m│",
+            "\x1b[5;3H│ ID:     \x1b[38;2;165;175;190m{:<28}\x1b[38;2;225;235;245m│",
+            "\x1b[6;3H│ Theme:  \x1b[38;2;255;190;120m{:<14}\x1b[38;2;225;235;245m Speed: {:>4.2}x │",
+            "\x1b[7;3H│ FPS:    \x1b[38;2;165;175;190m{:<4}\x1b[38;2;225;235;245m  {:<21} │",
+            "\x1b[8;3H│ S settings  H help  M menu  Q quit  │",
             "\x1b[9;3H└─────────────────────────────────────┘\x1b[0m"
         ),
         status, mode_name, mode_id, theme, speed, fps, lock_text

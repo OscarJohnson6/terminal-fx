@@ -48,11 +48,14 @@ src/
 1. Create `src/modes/your_mode.rs`
 2. Define a `pub struct YourMode { ... }`
 3. `impl Mode for YourMode { fn update(...) fn render(...) }`
-4. In `src/modes/mod.rs`, add `pub mod your_mode;` and `pub use your_mode::YourMode;`
-5. In `src/main.rs`, add a match arm in `build_mode()`:
+4. In `src/modes/mod.rs`, add `pub mod your_mode;`
+5. In `src/mode_registry.rs`, add one line to the `modes!` table:
    ```rust
-   "your_key" => Some(Box::new(YourMode::new(speed, color_provider))),
+   your_mode::YourMode => "your_key", "Your Mode", 60, pixels, "Short description";
    ```
+
+To give it settings, add `params()` and `set_param()`. The settings pop-up
+and the web page both read them, so there is no menu code to write.
 
 The `ShootingStarMode` in `modes/shooting_stars.rs` is the fully-commented
 reference — read it alongside `shootingstars.py` to see the translation patterns.

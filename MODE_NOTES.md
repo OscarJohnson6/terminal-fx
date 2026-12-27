@@ -178,8 +178,8 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 ### Coral Reef — Reef life, a shark chase and a treasure hunt
 - New (done). All under water, painted in five layers: back, rocks, plants, fish, front sand. Schools of fish, seaweed, a crab, clam, seahorse and octopus are always there. Shark chase, whale, submarine, turtle, manta, jellyfish, eel and a rare fishing hook are events with random rests: at most 2 at once by default, and only one big one. Settings: time of day, fish, events at once, submarine.
 
-### Planned new modes
-- Castle Village: a still view over the whole town from above at an angle, people as small pixels. Try an optional close-up view.
+### Castle Village — A day in a walled town under its castle
+- New (done). The layout and its drawing are in `src/town.rs`, the people in `castle_village.rs`. Farmers, merchants, a smith, a baker, children and guards follow the time of day. Events, one at a time: caravan, feast, parade, wedding, rain (snow in winter). Settings: view (whole town, close-up, switch between), time of day, day length, villagers, season, events.
 
 ### Spirit Grove — Mystical grove with floating spirits
 *Seen: slow to fill in at the start.*

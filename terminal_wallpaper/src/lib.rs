@@ -35,6 +35,7 @@ mod modes;
 mod pixel;
 mod sprite;
 mod term_grid;
+mod town;
 mod upscale;
 
 use canvas::PixelFrame;
