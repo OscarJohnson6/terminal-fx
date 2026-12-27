@@ -85,11 +85,13 @@ Lines starting with *Seen:* are what I noticed during the phase 2 pass.
 - Verdict: keep (done)
 - New Grass field scene: gusts roll over the grass, lightning lights the hills. Settings: scene, lightning, wind.
 
-### Rebirth City — City destruction and regrowth
-- Verdict: on hold, not decided. Idea: Monster City, or a village that regrows.
+### Rebirth City — A city grows, meets monsters and disasters, and comes back
+- Verdict: rebuilt (done)
+- Cottages grow into towers. Giant lizard, dragon, saucers, tornado, flood or earthquake. If enough stands the city mends itself; if not, nature takes over and a different city starts. Settings: disasters, which one, damage, army, building speed, time of day.
 
-### Stars — Hyperspace particle field
-- Verdict: on hold, not decided. Oscar likes the explosions and the falling stars.
+### Meteor Night — A meteor shower that leaves real craters (was Stars)
+- Verdict: rebuilt (done)
+- The ground is a height map, so craters overlap; big impacts throw rocks that dig more. Splashes in the lake. Settings: meteors, big impacts, colours, land, lake, campers, how long craters last.
 
 ### Sky Harbor — Floating islands with airships
 *Seen: same rainbow wash as Landscape.*

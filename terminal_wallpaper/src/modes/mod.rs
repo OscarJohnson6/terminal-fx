@@ -1,7 +1,6 @@
 // ===== modes/mod.rs =====
 // This file re-exports all the mode structs and their dependencies.
  
-pub mod shooting_stars;
 pub mod space_ship;
 pub mod tree;
 pub mod matrix;
@@ -11,6 +10,7 @@ pub mod warp;
 pub mod rain;
 pub mod rain_field;
 pub mod metaballs;
+pub mod meteor_night;
 pub mod castle_siege;
 pub mod castle_village;
 pub mod clock_tower;
@@ -19,6 +19,7 @@ pub mod biome_colony;
 pub mod sky_harbor;
 pub mod void_garden;
 pub mod rebirth_city;
+pub mod rebirth_foes;
 pub mod retro_racer;
 pub mod crystal_vine;
 pub mod beach_shore;

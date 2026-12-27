@@ -23,7 +23,7 @@ src/
 ├── mode_base.rs     ← `Mode` trait           (replaces ModeBase class)
 └── modes/
     ├── mod.rs           ← Module exports
-    └── shooting_stars.rs ← ShootingStarMode  (replaces shootingstars.py)
+    └── ...              ← One file per mode
 ```
 
 ## Key Python → Rust Translations
@@ -57,8 +57,7 @@ src/
 To give it settings, add `params()` and `set_param()`. The settings pop-up
 and the web page both read them, so there is no menu code to write.
 
-The `ShootingStarMode` in `modes/shooting_stars.rs` is the fully-commented
-reference — read it alongside `shootingstars.py` to see the translation patterns.
+`modes/matrix.rs` is a short one to start from.
 
 
 adding modes in the Modes/ folder then add a reference to them in mod.rs then list them in the menu to be displayed and then in main rs to its actually selected.

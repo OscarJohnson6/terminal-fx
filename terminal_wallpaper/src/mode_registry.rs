@@ -38,6 +38,7 @@ pub fn find_mode(id: &str) -> Option<&'static ModeEntry> {
         "factions" | "faction_war" => "faction_wars",
         "train" => "train_journey",
         "clock" => "clock_tower",
+        "stars" | "shooting_stars" | "meteor" => "meteor_night",
         "lava_lamp" => "metaballs",
         "fireplace" | "fireside" => "fire",
         "reef" => "coral_reef",
@@ -85,16 +86,16 @@ modes! {
     landscape::LandscapeMode                  => "landscape",          "Landscape",          60, pixels, "A river valley, its mountain and its animals";
     matrix::MatrixMode                        => "matrix",             "Matrix",             60, text,   "Encrypted data stream";
     metaballs::MetaballsMode                  => "metaballs",          "Metaballs",          50, pixels, "Soft blobs, floating or in lava lamps";
+    meteor_night::MeteorNightMode             => "meteor_night",       "Meteor Night",       60, pixels, "A meteor shower that leaves real craters";
     oven_meatballs::OvenMeatballsMode         => "meatballs",          "Oven Meatballs",     50, pixels, "Oven cam with wheat-free foods";
     potion_lab::PotionLabMode                 => "potion_lab",         "Potion Lab",         50, pixels, "Alchemy lab with bubbling potions";
     rain::RainMode                            => "rain",               "Rain",               60, text,   "Rain in the dark, or a storm over a grass field";
     reaction_diffusion::ReactionDiffusionMode => "reaction_diffusion", "Reaction Diffusion", 50, pixels, "Chemical reaction simulation";
-    rebirth_city::RebirthCityMode             => "rebirth",            "Rebirth City",       45, pixels, "City destruction and regrowth";
+    rebirth_city::RebirthCityMode             => "rebirth",            "Rebirth City",       50, pixels, "A city grows, meets monsters and disasters, and comes back";
     retro_racer::RetroRacerMode               => "retro_racer",        "Retro Racer",        60, pixels, "Endless race: hovercraft or classic cars";
     space_ship::SpaceShipMode                 => "ship",               "Ship",               60, pixels, "A fighter hunts saucers through the asteroids";
     sky_harbor::SkyHarborMode                 => "skyharbor",          "Sky Harbor",         50, pixels, "Floating islands with airships";
     spirit_grove::SpiritGroveMode             => "spirit_grove",       "Spirit Grove",       60, text,   "A grove drawn in letters, and the lights that live in it";
-    shooting_stars::ShootingStarMode          => "stars",              "Stars",              60, text,   "Hyperspace particle field";
     street_parallax::StreetParallaxMode       => "street_parallax",    "Street Parallax",    60, pixels, "A drive through the city, one district after another";
     train_journey::TrainJourneyMode           => "train_journey",      "Train Journey",      50, pixels, "Steam train ride with station stops";
     tree::TreeMode                            => "tree",               "Tree",               60, pixels, "One tree through the seasons, acorn to old age";
